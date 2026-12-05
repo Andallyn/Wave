@@ -4,6 +4,7 @@
   let client = null;
   let session = null;
   let currentWorkspaceId = null;
+  let currentRole = null;
   let saveTimer = null;
   let current = { mode: configured ? 'cloud' : 'local', configured, authenticated: false, email: '', message: configured ? 'Cloud configuration detected.' : 'Local beta mode' };
 
@@ -18,6 +19,12 @@
     return session;
   };
   const setSession = (next) => {
+    const signedOut = Boolean(session?.user && !next?.user);
+    if (session?.user?.id !== next?.user?.id) {
+      window.clearTimeout(saveTimer);
+      currentWorkspaceId = null;
+      currentRole = null;
+    }
     session = next || null;
     current = {
       mode: configured ? 'cloud' : 'local',
@@ -26,17 +33,62 @@
       email: session?.user?.email || '',
       message: session?.user ? 'Private cloud workspace connected.' : configured ? 'Sign in to connect your private workspace.' : 'Local beta mode'
     };
+    if (signedOut) window.dispatchEvent(new Event('wave-cloud-signout'));
   };
 
-  async function resolveWorkspace() {
+  const workspaceSelectionKey = () => `wave-active-workspace:${session.user.id}`;
+
+  function selectWorkspace(id, role) {
+    currentWorkspaceId = id;
+    currentRole = role;
+    try { window.sessionStorage.setItem(workspaceSelectionKey(), id); } catch {}
+  }
+
+  async function resolveWorkspace(preferredId = currentWorkspaceId) {
     requireClient(); requireSession();
-    const { data, error } = await client.from('workspace_members').select('workspace_id, role, workspaces(name, workspace_type)').eq('user_id', session.user.id).order('joined_at').limit(1).maybeSingle();
+    if (!preferredId) {
+      try { preferredId = window.sessionStorage.getItem(workspaceSelectionKey()); } catch {}
+    }
+    const query = client.from('workspace_members').select('workspace_id, role, workspaces(name, workspace_type)').eq('user_id', session.user.id);
+    if (preferredId) query.eq('workspace_id', preferredId);
+    const { data, error } = await query.order('joined_at').limit(1).maybeSingle();
     if (error) {
-      if (/workspace_members|schema cache/i.test(error.message || '')) return null;
+      if (error.code === 'PGRST205' || error.code === '42P01') {
+        currentWorkspaceId = null;
+        currentRole = null;
+        return null;
+      }
       throw new Error(error.message);
     }
+    if (!data && preferredId) {
+      currentWorkspaceId = null;
+      currentRole = null;
+      try { window.sessionStorage.removeItem(workspaceSelectionKey()); } catch {}
+      return resolveWorkspace(null);
+    }
     currentWorkspaceId = data?.workspace_id || null;
+    currentRole = data?.role || null;
     return data || null;
+  }
+
+  async function loadTeam() {
+    const workspaceId = currentWorkspaceId;
+    const canInvite = ['Owner', 'Manager'].includes(currentRole);
+    const [roster, pending] = await Promise.all([
+      client.rpc('wave_workspace_roster', { target_workspace_id: workspaceId }),
+      canInvite
+        ? client.from('workspace_invitations').select('id,email,role,invite_code,created_at').eq('workspace_id', workspaceId).eq('status', 'Pending').gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false })
+        : { data: [] }
+    ]);
+    if (roster.error || pending.error) throw new Error(roster.error?.message || pending.error.message);
+    return {
+      members: roster.data.map((member) => {
+        const isYou = member.user_id === session.user.id;
+        const name = isYou ? 'You' : member.email?.split('@')[0] || 'Team member';
+        return { id: member.user_id, name, email: member.email || '', role: member.role, initials: name.slice(0, 2).toUpperCase() };
+      }),
+      invitations: pending.data.map((invite) => ({ id: invite.id, email: invite.email, role: invite.role, status: 'Pending', createdAt: new Date(invite.created_at).toLocaleDateString(), inviteUrl: invitationUrl(invite.invite_code) }))
+    };
   }
 
   async function loadWorkspace() {
@@ -45,9 +97,13 @@
     if (membership?.workspace_id) {
       const { data, error } = await client.from('workspace_documents').select('payload, updated_at').eq('workspace_id', membership.workspace_id).maybeSingle();
       if (error) throw new Error(error.message);
-      const { data: cloudNotifications } = await client.from('notifications').select('id,title,detail,destination,level,read_at,created_at').eq('workspace_id', membership.workspace_id).order('created_at', { ascending: false }).limit(50);
-      if (data?.payload && Object.keys(data.payload).length) return { ...data.payload, workspace: { ...(data.payload.workspace || {}), id: membership.workspace_id, name: membership.workspaces?.name || data.payload.workspace?.name, type: membership.workspaces?.workspace_type || data.payload.workspace?.type }, notifications: Array.isArray(cloudNotifications) && cloudNotifications.length ? cloudNotifications.map((item) => ({ id: item.id, title: item.title, detail: item.detail, page: item.destination, level: item.level, read: Boolean(item.read_at) })) : data.payload.notifications };
-      return null;
+      const [team, schedules, notifications] = await Promise.all([loadTeam(), loadSchedules(), loadNotifications()]);
+      return {
+        ...data?.payload, ...team,
+        workspace: { id: membership.workspace_id, name: membership.workspaces.name, type: membership.workspaces.workspace_type, currentMemberId: session.user.id },
+        schedules,
+        notifications
+      };
     }
     const { data, error } = await client.from('workspace_states').select('payload, updated_at').eq('user_id', session.user.id).maybeSingle();
     if (error) throw new Error(error.message);
@@ -58,14 +114,13 @@
     requireClient(); requireSession();
     const membership = currentWorkspaceId ? { workspace_id: currentWorkspaceId } : await resolveWorkspace();
     if (membership?.workspace_id) {
-      const { error } = await client.from('workspace_documents').upsert({ workspace_id: membership.workspace_id, payload: workspace, updated_by: session.user.id, updated_at: new Date().toISOString() }, { onConflict: 'workspace_id' });
+      if (!['Owner', 'Manager'].includes(currentRole)) throw new Error('This workspace is read-only for your role.');
+      if (workspace.workspace.id !== membership.workspace_id) throw new Error('Open the shared workspace before saving to it.');
+      const payload = { ...workspace };
+      for (const field of ['workspace', 'members', 'invitations', 'notifications', 'schedules']) delete payload[field];
+      const { error } = await client.from('workspace_documents').upsert({ workspace_id: membership.workspace_id, payload, updated_by: session.user.id, updated_at: new Date().toISOString() }, { onConflict: 'workspace_id' });
       if (error) throw new Error(error.message);
       await client.from('brand_profiles').upsert({ workspace_id: membership.workspace_id, profile: workspace.brandProfile || {}, updated_by: session.user.id, updated_at: new Date().toISOString() }, { onConflict: 'workspace_id' });
-      if (Array.isArray(workspace.schedules) && workspace.schedules.length) {
-        const jobs = workspace.schedules.map((schedule) => ({ workspace_id: membership.workspace_id, client_id: Number(schedule.id), name: schedule.name, workflow: schedule.workflow, cadence: schedule.cadence, next_run_at: nextRunFor(schedule.cadence), enabled: schedule.status === 'Active', notify_members: schedule.notify !== false, created_by: session.user.id }));
-        const { error: scheduleError } = await client.from('scheduled_jobs').upsert(jobs, { onConflict: 'workspace_id,client_id' });
-        if (scheduleError && !/scheduled_jobs|schema cache/i.test(scheduleError.message || '')) throw new Error(scheduleError.message);
-      }
       current = { ...current, message: 'Shared workspace saved just now.' };
       return snapshot();
     }
@@ -79,22 +134,56 @@
     return snapshot();
   }
 
-  function nextRunFor(cadence) {
-    const next = new Date(); next.setSeconds(0, 0);
-    const time = String(cadence).match(/at (\d{2}):(\d{2})/i); if (time) next.setHours(Number(time[1]), Number(time[2]), 0, 0);
-    if (next <= new Date()) next.setDate(next.getDate() + 1);
-    if (/weekdays/i.test(cadence)) while ([0, 6].includes(next.getDay())) next.setDate(next.getDate() + 1);
-    if (/mondays/i.test(cadence)) while (next.getDay() !== 1) next.setDate(next.getDate() + 1);
-    if (/fridays/i.test(cadence)) while (next.getDay() !== 5) next.setDate(next.getDate() + 1);
-    return next.toISOString();
+  function scheduleView(row) {
+    return { id: row.id, name: row.name, workflow: row.workflow, cadence: row.cadence, nextRunAt: row.next_run_at, lastRunAt: row.last_run_at, status: row.enabled ? 'Active' : 'Paused', notify: row.notify_members };
+  }
+
+  async function loadSchedules() {
+    const { data, error } = await client.from('scheduled_jobs').select('id,name,workflow,cadence,next_run_at,last_run_at,enabled,notify_members').eq('workspace_id', currentWorkspaceId).order('created_at', { ascending: false });
+    if (error) throw new Error(error.message);
+    return data.map(scheduleView);
+  }
+
+  async function loadNotifications() {
+    const { data, error } = await client.from('notifications').select('id,title,detail,destination,level,read_at,created_at').eq('workspace_id', currentWorkspaceId).order('created_at', { ascending: false }).limit(50);
+    if (error) throw new Error(error.message);
+    return data.map((item) => ({ id: item.id, title: item.title, detail: item.detail, page: item.destination, level: item.level, read: Boolean(item.read_at) }));
+  }
+
+  async function createSchedule(schedule) {
+    const { data, error } = await client.from('scheduled_jobs').insert({
+      workspace_id: currentWorkspaceId, client_id: schedule.id, name: schedule.name,
+      workflow: schedule.workflow, cadence: schedule.cadence, notify_members: schedule.notify, created_by: session.user.id
+    }).select().single();
+    if (error) throw new Error(error.message);
+    return scheduleView(data);
+  }
+
+  async function setScheduleEnabled(id, enabled) {
+    const { data, error } = await client.from('scheduled_jobs').update({ enabled }).eq('workspace_id', currentWorkspaceId).eq('id', id).select().single();
+    if (error) throw new Error(error.message);
+    return scheduleView(data);
+  }
+
+  async function sendReminderNow(id) {
+    const { data, error } = await client.rpc('wave_send_reminder_now', { target_job_id: id });
+    if (error) throw new Error(error.message);
+    return data;
   }
 
   async function bootstrapWorkspace(name, workspaceType = 'Growth workspace') {
     requireClient(); requireSession();
+    window.clearTimeout(saveTimer);
     const { data, error } = await client.rpc('bootstrap_wave_workspace', { workspace_name: name, workspace_kind: workspaceType });
     if (error) throw new Error(error.message);
-    currentWorkspaceId = data;
+    selectWorkspace(data, 'Owner');
     return data;
+  }
+
+  function invitationUrl(code) {
+    const url = new URL(window.location.pathname, window.location.origin);
+    url.searchParams.set('invite', code);
+    return url.href;
   }
 
   async function createInvitation(email, role) {
@@ -102,15 +191,34 @@
     if (!currentWorkspaceId) throw new Error('Create or join a shared workspace before inviting members.');
     const { data, error } = await client.from('workspace_invitations').insert({ workspace_id: currentWorkspaceId, email: email.toLowerCase(), role, invited_by: session.user.id }).select('id, email, role, status, invite_code, created_at').single();
     if (error) throw new Error(error.message);
-    return { ...data, inviteUrl: `${window.location.origin}${window.location.pathname}?invite=${data.invite_code}` };
+    return { ...data, inviteUrl: invitationUrl(data.invite_code) };
   }
 
   async function acceptInvitation(code) {
     requireClient(); requireSession();
     const { data, error } = await client.rpc('accept_wave_invitation', { code });
     if (error) throw new Error(error.message);
-    currentWorkspaceId = data;
+    window.clearTimeout(saveTimer);
+    selectWorkspace(data, null);
     return loadWorkspace();
+  }
+
+  async function cancelInvitation(id) {
+    requireClient(); requireSession();
+    const { error } = await client.from('workspace_invitations').update({ status: 'Cancelled' }).eq('workspace_id', currentWorkspaceId).eq('id', id).eq('status', 'Pending').select('id').single();
+    if (error) throw new Error('This invitation could not be cancelled. It may already have been accepted or cancelled.');
+  }
+
+  async function changeMemberRole(id, role) {
+    requireClient(); requireSession();
+    const { error } = await client.from('workspace_members').update({ role }).eq('workspace_id', currentWorkspaceId).eq('user_id', id).select('user_id').single();
+    if (error) throw new Error(error.message);
+  }
+
+  async function updateWorkspace(name, type) {
+    requireClient(); requireSession();
+    const { error } = await client.from('workspaces').update({ name, workspace_type: type }).eq('id', currentWorkspaceId).select('id').single();
+    if (error) throw new Error(error.message);
   }
 
   async function markNotificationsRead(ids) {
@@ -132,7 +240,7 @@
       if (error) throw error;
       setSession(data.session);
       client.auth.onAuthStateChange((_event, nextSession) => setSession(nextSession));
-      const remote = session ? await loadWorkspace() : null;
+      const remote = session && !new URLSearchParams(window.location.search).has('invite') ? await loadWorkspace() : null;
       return { status: snapshot(), remote };
     } catch (error) {
       current = { mode: 'local', configured: true, authenticated: false, email: '', message: 'Cloud unavailable; local mode remains active.' };
@@ -145,13 +253,13 @@
     const { data, error } = await client.auth.signInWithPassword({ email, password });
     if (error) throw new Error(error.message);
     setSession(data.session);
-    const remote = await loadWorkspace();
+    const remote = new URLSearchParams(window.location.search).has('invite') ? null : await loadWorkspace();
     return { status: snapshot(), remote, message: remote ? 'Signed in and loaded your cloud workspace.' : 'Signed in. Import this browser workspace to create your cloud copy.' };
   }
 
   async function signUp(email, password) {
     requireClient();
-    const { data, error } = await client.auth.signUp({ email, password });
+    const { data, error } = await client.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin + window.location.pathname + window.location.search } });
     if (error) throw new Error(error.message);
     setSession(data.session);
     return {
@@ -172,10 +280,11 @@
 
   function scheduleSave(workspace) {
     if (!current.authenticated) return;
+    if (currentWorkspaceId && (!['Owner', 'Manager'].includes(currentRole) || workspace.workspace.id !== currentWorkspaceId)) return;
     window.clearTimeout(saveTimer);
     const copy = JSON.parse(JSON.stringify(workspace));
     saveTimer = window.setTimeout(() => saveWorkspace(copy).catch((error) => console.warn('Wave cloud autosave failed.', error)), 900);
   }
 
-  window.WaveCloud = { init, signIn, signUp, signOut, loadWorkspace, saveWorkspace, bootstrapWorkspace, createInvitation, acceptInvitation, markNotificationsRead, scheduleSave, status: snapshot, workspaceId: () => currentWorkspaceId, accessToken: () => session?.access_token || '' };
+  window.WaveCloud = { init, signIn, signUp, signOut, loadWorkspace, saveWorkspace, bootstrapWorkspace, createInvitation, acceptInvitation, cancelInvitation, changeMemberRole, updateWorkspace, createSchedule, setScheduleEnabled, sendReminderNow, loadSchedules, loadNotifications, markNotificationsRead, scheduleSave, status: snapshot, workspaceId: () => currentWorkspaceId, workspaceRole: () => currentRole, accessToken: () => session?.access_token || '' };
 })();

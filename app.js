@@ -147,6 +147,8 @@ function readStoredState() {
     const saved = JSON.parse(window.localStorage.getItem(STATE_KEY) || 'null');
     if (!saved || typeof saved !== 'object') return null;
     const arrays = ['tasks', 'agents', 'activities', 'content', 'signals', 'leads', 'events', 'customers', 'invoices', 'approvals', 'campaigns', 'audit', 'members', 'invitations', 'schedules', 'notifications', 'connectors', 'goals', 'briefingDismissed', 'briefingSnoozed', 'automations'];
+    // Older builds cached shared documents in the demo storage key.
+    if (/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(saved.workspace?.id || '')) return null;
     return arrays.every((key) => saved[key] === undefined || Array.isArray(saved[key])) ? saved : null;
   } catch (error) {
     console.warn('Wave could not read saved workspace data. Starting with demo data.', error);
@@ -155,38 +157,51 @@ function readStoredState() {
 }
 
 const stored = readStoredState();
-let state = { ...clone(defaults), ...(stored || {}) };
-Object.keys(defaults).forEach((key) => {
-  if (state[key] === undefined) state[key] = clone(defaults[key]);
-});
-state.customers = state.customers.map((customer) => {
-  const seed = defaults.customers.find((item) => item.id === customer.id) || {};
-  return {
-    ...clone(seed),
-    ...customer,
-    milestones: Array.isArray(customer.milestones) ? customer.milestones : clone(seed.milestones || []),
-    interactions: Array.isArray(customer.interactions) ? customer.interactions : clone(seed.interactions || [])
-  };
-});
-state.invoices = state.invoices.map((invoice) => {
-  const seed = defaults.invoices.find((item) => item.id === invoice.id) || {};
-  return { ...clone(seed), ...invoice, approvalCount: Number.isFinite(invoice.approvalCount) ? invoice.approvalCount : (seed.approvalCount || 0), matchStatus: invoice.matchStatus || seed.matchStatus || 'Needs evidence' };
-});
-state.leads = state.leads.map((lead) => {
-  const seed = defaults.leads.find((item) => item.id === lead.id) || {};
-  return { ...clone(seed), ...lead, fitReasons: Array.isArray(lead.fitReasons) ? lead.fitReasons : clone(seed.fitReasons || []), interactions: Array.isArray(lead.interactions) ? lead.interactions : clone(seed.interactions || []) };
-});
+let state = hydrateWorkspace(stored);
+let cloudWorkspaceLoaded = false;
+
+function hydrateWorkspace(saved) {
+  const workspace = { ...clone(defaults), ...clone(saved || {}) };
+  workspace.customers = workspace.customers.map((customer) => {
+    const seed = defaults.customers.find((item) => item.id === customer.id) || {};
+    return {
+      ...clone(seed),
+      ...customer,
+      milestones: Array.isArray(customer.milestones) ? customer.milestones : clone(seed.milestones || []),
+      interactions: Array.isArray(customer.interactions) ? customer.interactions : clone(seed.interactions || [])
+    };
+  });
+  workspace.invoices = workspace.invoices.map((invoice) => {
+    const seed = defaults.invoices.find((item) => item.id === invoice.id) || {};
+    return { ...clone(seed), ...invoice, approvalCount: Number.isFinite(invoice.approvalCount) ? invoice.approvalCount : (seed.approvalCount || 0), matchStatus: invoice.matchStatus || seed.matchStatus || 'Needs evidence' };
+  });
+  workspace.leads = workspace.leads.map((lead) => {
+    const seed = defaults.leads.find((item) => item.id === lead.id) || {};
+    return { ...clone(seed), ...lead, fitReasons: Array.isArray(lead.fitReasons) ? lead.fitReasons : clone(seed.fitReasons || []), interactions: Array.isArray(lead.interactions) ? lead.interactions : clone(seed.interactions || []) };
+  });
+  return workspace;
+}
 const rolePermissions = {
   Owner: ['workspace.manage', 'members.invite', 'members.manage', 'brand.manage', 'work.manage', 'approvals.decide', 'schedules.manage'],
   Manager: ['members.invite', 'brand.manage', 'work.manage', 'approvals.decide', 'schedules.manage'],
   Reviewer: ['approvals.decide'],
   Viewer: []
 };
-const currentMember = () => state.members.find((member) => member.id === state.workspace.currentMemberId) || state.members[0];
-const can = (permission) => rolePermissions[currentMember()?.role]?.includes(permission) || false;
+const currentMember = () => state.members.find((member) => member.id === state.workspace.currentMemberId) || (cloudWorkspaceLoaded ? null : state.members[0]);
+const activeRole = () => {
+  const workspaceId = window.WaveCloud?.workspaceId();
+  if (workspaceId && (!cloudWorkspaceLoaded || state.workspace.id !== workspaceId)) return null;
+  if (!workspaceId && cloudWorkspaceLoaded) return null;
+  return workspaceId ? window.WaveCloud.workspaceRole() : currentMember()?.role;
+};
+const can = (permission) => {
+  const role = activeRole();
+  if (role === 'Reviewer' && window.WaveCloud?.workspaceId()) return false;
+  return rolePermissions[role]?.includes(permission) || false;
+};
 function requirePermission(permission, action) {
   if (can(permission)) return true;
-  toast(`${currentMember()?.role || 'Viewer'} access cannot ${action}. Ask a workspace owner to change your role.`);
+  toast(`${activeRole() || 'Viewer'} access cannot ${action}. Ask a workspace owner to change your role.`);
   return false;
 }
 function initialsFor(email) {
@@ -202,9 +217,9 @@ function mutationIntent(control) {
 }
 document.addEventListener('click', (event) => {
   const control = event.target.closest('button'); if (!control || !mutationIntent(control)) return;
-  const role = currentMember()?.role; if (role === 'Owner' || role === 'Manager') return;
+  const role = activeRole(); if (can('work.manage')) return;
   const approvalAction = [...control.attributes].some((attribute) => /^data-(approve|reject)/.test(attribute.name));
-  if (role === 'Reviewer' && approvalAction) return;
+  if (approvalAction && can('approvals.decide')) return;
   event.preventDefault(); event.stopImmediatePropagation(); toast(`${role || 'Viewer'} access is read-only for this action.`);
 }, true);
 document.addEventListener('submit', (event) => {
@@ -241,12 +256,14 @@ const homeMarkup = document.querySelector('#pageContent').innerHTML;
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const persist = () => {
-  try {
-    window.localStorage.setItem(STATE_KEY, JSON.stringify(state));
-    window.localStorage.setItem(LAST_SAVE_KEY, new Date().toISOString());
-  } catch (error) {
-    console.warn('Wave could not save workspace data in this browser.', error);
-    captureDiagnostic('Storage error', error.message, 'Local workspace save failed');
+  if (!cloudWorkspaceLoaded) {
+    try {
+      window.localStorage.setItem(STATE_KEY, JSON.stringify(state));
+      window.localStorage.setItem(LAST_SAVE_KEY, new Date().toISOString());
+    } catch (error) {
+      console.warn('Wave could not save workspace data in this browser.', error);
+      captureDiagnostic('Storage error', error.message, 'Local workspace save failed');
+    }
   }
   window.WaveCloud?.scheduleSave(state);
 };
@@ -255,7 +272,7 @@ const money = (value) => new Intl.NumberFormat('en-US', { style: 'currency', cur
 function escapeHtml(value) {
   const div = document.createElement('div');
   div.textContent = value;
-  return div.innerHTML;
+  return div.innerHTML.replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
 function toast(message) {
@@ -478,7 +495,7 @@ const views = {
   },
   Settings() {
     const tabs = ['Setup guide', 'Agents', 'Brand memory', 'Members & roles', 'Schedules & notifications', 'Account & cloud', 'Reliability', 'Beta & data'];
-    const roleDescriptions = { Owner: 'Full workspace, billing, members, and approvals', Manager: 'Manage work, brand, schedules, invitations, and approvals', Reviewer: 'Review and decide assigned approvals', Viewer: 'Read-only workspace access' };
+    const roleDescriptions = { Owner: 'Full workspace, billing, members, and approvals', Manager: 'Manage work, brand, schedules, invitations, and approvals', Reviewer: cloudWorkspaceLoaded ? 'Read-only during the team beta' : 'Review and decide assigned approvals', Viewer: 'Read-only workspace access' };
     const nav = `<nav class="settings-nav">${tabs.map((tab) => `<button class="${currentSettingsTab === tab ? 'active' : ''}" data-settings-tab="${tab}">${tab}</button>`).join('')}<button data-page-link="Audit Trail">Audit Trail</button></nav>`;
     let body = '';
     if (currentSettingsTab === 'Setup guide') {
@@ -493,7 +510,7 @@ const views = {
     if (currentSettingsTab === 'Agents') body = `<article class="module-card settings-main"><div class="module-card-head"><div><h3>Agent controls</h3><p>Pause specialists and review their current operating boundary.</p></div></div><div id="agentList"></div><div class="settings-section"><h3>Approval policy</h3><div class="policy-row"><span><b>External publishing</b><small>Content always requires a human reviewer.</small></span><strong>Required</strong></div><div class="policy-row"><span><b>First partner outreach</b><small>New contacts cannot be messaged autonomously.</small></span><strong>Required</strong></div><div class="policy-row"><span><b>Payment instructions</b><small>Requires two authorized reviewers.</small></span><strong>Dual approval</strong></div></div><button class="reset-btn" id="resetDemo">Reset demo workspace</button></article>`;
     if (currentSettingsTab === 'Brand memory') body = `<article class="module-card settings-main"><div class="module-card-head"><div><h3>Brand memory</h3><p>The shared context Wave uses when generating content and recommendations.</p></div><span class="live-chip"><i></i>Used by agents</span></div><form id="brandMemoryForm" class="brand-form"><label>Brand name<input name="name" value="${escapeHtml(state.brandProfile.name)}" required ${can('brand.manage') ? '' : 'disabled'}></label><label>Website<input name="website" type="url" value="${escapeHtml(state.brandProfile.website || '')}" ${can('brand.manage') ? '' : 'disabled'}></label><label>Voice and tone<textarea name="voice" rows="3" required ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.voice)}</textarea></label><label>Primary audience<textarea name="audience" rows="3" required ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.audience)}</textarea></label><label>Core promise<textarea name="promise" rows="3" required ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.promise)}</textarea></label><label>Business objectives<textarea name="objectives" rows="3" ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.objectives || '')}</textarea></label><label>Words and claims to avoid<textarea name="avoid" rows="3" ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.avoid)}</textarea></label><label>Preferred language<textarea name="terms" rows="3" ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.terms)}</textarea></label><fieldset><legend>Primary channels</legend><div class="channel-options">${['LinkedIn', 'X', 'Discord', 'Telegram'].map((channel) => `<label><input type="checkbox" name="channels" value="${channel}" ${state.brandProfile.channels?.includes(channel) ? 'checked' : ''} ${can('brand.manage') ? '' : 'disabled'}>${channel}</label>`).join('')}</div></fieldset><div class="brand-memory-foot"><small>Changes are recorded in Audit Trail and apply to future generated drafts.</small><button class="primary-btn" type="submit" ${can('brand.manage') ? '' : 'disabled'}>Save brand memory</button></div></form></article>`;
     if (currentSettingsTab === 'Members & roles') body = `<article class="module-card settings-main"><div class="module-card-head"><div><h3>${escapeHtml(state.workspace.name)} team</h3><p>Invite collaborators and enforce responsibility with workspace roles.</p></div><span class="safe-chip">${state.members.length} members</span></div><form id="workspaceForm" class="workspace-form"><label>Workspace name<input name="name" value="${escapeHtml(state.workspace.name)}" required ${can('workspace.manage') ? '' : 'disabled'}></label><label>Workspace type<select name="type" ${can('workspace.manage') ? '' : 'disabled'}>${['Growth workspace', 'Agency workspace', 'Community workspace'].map((type) => `<option ${state.workspace.type === type ? 'selected' : ''}>${type}</option>`).join('')}</select></label><button class="secondary-btn" ${can('workspace.manage') ? '' : 'disabled'}>Save workspace</button></form><div class="role-guide">${Object.entries(roleDescriptions).map(([role, permissions]) => `<div><b>${role}</b><small>${permissions}</small></div>`).join('')}</div><form id="inviteMemberForm" class="invite-form"><label>Email<input name="email" type="email" placeholder="teammate@company.com" required ${can('members.invite') ? '' : 'disabled'}></label><label>Role<select name="role" ${can('members.invite') ? '' : 'disabled'}>${Object.keys(roleDescriptions).filter((role) => role !== 'Owner').map((role) => `<option>${role}</option>`).join('')}</select></label><button class="primary-btn" ${can('members.invite') ? '' : 'disabled'}>Send invitation</button></form><div class="member-list">${state.members.map((member) => `<div class="member-row"><span class="avatar">${escapeHtml(member.initials)}</span><span><b>${escapeHtml(member.name)}${member.id === state.workspace.currentMemberId ? ' · You' : ''}</b><small>${escapeHtml(member.email)}</small></span><select data-member-role="${member.id}" aria-label="Role for ${escapeHtml(member.name)}" ${can('members.manage') && member.id !== state.workspace.currentMemberId ? '' : 'disabled'}>${Object.keys(roleDescriptions).map((role) => `<option ${member.role === role ? 'selected' : ''}>${role}</option>`).join('')}</select><small>${escapeHtml(roleDescriptions[member.role] || '')}</small></div>`).join('')}</div>${state.invitations.length ? `<div class="pending-invites"><h3>Pending invitations</h3>${state.invitations.map((invite) => `<div><span class="avatar pending">${initialsFor(invite.email)}</span><span><b>${escapeHtml(invite.email)}</b><small>${escapeHtml(invite.role)} · Invited ${escapeHtml(invite.createdAt)}</small></span><em>${escapeHtml(invite.status)}</em>${invite.inviteUrl ? `<button class="text-btn" data-copy-invite="${invite.id}">Copy link</button>` : ''}<button class="text-btn" data-cancel-invite="${invite.id}" ${can('members.invite') ? '' : 'disabled'}>Cancel</button></div>`).join('')}</div>` : ''}</article>`;
-    if (currentSettingsTab === 'Schedules & notifications') body = `<article class="module-card settings-main"><div class="module-card-head"><div><h3>Operating schedules</h3><p>Plan recurring Wave work and notify the team when it runs or needs attention.</p></div><span class="safe-chip">${state.schedules.filter((item) => item.status === 'Active').length} active</span></div><form id="scheduleForm" class="schedule-form"><label>Schedule name<input name="name" required placeholder="Monday community digest" ${can('schedules.manage') ? '' : 'disabled'}></label><label>Workflow<select name="workflow" ${can('schedules.manage') ? '' : 'disabled'}><option>Daily briefing</option><option>Community digest</option><option>Campaign report</option><option>Partnership follow-up</option></select></label><label>Cadence<select name="cadence" ${can('schedules.manage') ? '' : 'disabled'}><option>Every day at 09:00</option><option>Weekdays at 09:00</option><option>Mondays at 10:00</option><option>Fridays at 16:00</option></select></label><label class="notify-option"><input name="notify" type="checkbox" checked ${can('schedules.manage') ? '' : 'disabled'}> Notify workspace members</label><button class="primary-btn" ${can('schedules.manage') ? '' : 'disabled'}>Create schedule</button></form><div class="schedule-list">${state.schedules.map((schedule) => `<article><span class="schedule-status ${schedule.status.toLowerCase()}"></span><div><b>${escapeHtml(schedule.name)}</b><small>${escapeHtml(schedule.workflow)} · ${escapeHtml(schedule.cadence)}</small><small>Next ${escapeHtml(schedule.nextRun)} · Last ${escapeHtml(schedule.lastRun)}</small></div><em class="status-pill ${schedule.status === 'Active' ? 'scheduled' : ''}">${schedule.status}</em><button class="secondary-btn compact" data-run-schedule="${schedule.id}" ${can('schedules.manage') ? '' : 'disabled'}>Run now</button><button class="text-btn" data-toggle-schedule="${schedule.id}" ${can('schedules.manage') ? '' : 'disabled'}>${schedule.status === 'Active' ? 'Pause' : 'Activate'}</button></article>`).join('')}</div><div class="notification-preferences"><h3>Notification behavior</h3><p>Wave creates an in-app notification after scheduled runs and when an approval, risk, or connector needs attention. Email and Slack delivery can be connected later without changing these schedules.</p><button class="secondary-btn" id="markAllNotificationsRead">Mark all notifications read</button></div></article>`;
+    if (currentSettingsTab === 'Schedules & notifications') body = `<article class="module-card settings-main"><div class="module-card-head"><div><h3>Operating schedules</h3><p>${cloudWorkspaceLoaded && window.WaveCloud?.workspaceId() ? 'Send in-app reminders to your team. Times are in UTC. Background delivery checks once daily on the current hosting plan.' : 'Try reminders in this browser. Sign in and create a shared workspace for background delivery.'}</p></div><span class="safe-chip">${state.schedules.filter((item) => item.status === 'Active').length} active</span></div><form id="scheduleForm" class="schedule-form"><label>Schedule name<input name="name" required placeholder="Monday community digest" ${can('schedules.manage') ? '' : 'disabled'}></label><label>Workflow<select name="workflow" ${can('schedules.manage') ? '' : 'disabled'}><option>Daily briefing</option><option>Community digest</option><option>Campaign report</option><option>Partnership follow-up</option></select></label><label>Cadence<select name="cadence" ${can('schedules.manage') ? '' : 'disabled'}><option>Every day at 09:00</option><option>Weekdays at 09:00</option><option>Mondays at 10:00</option><option>Fridays at 16:00</option></select></label><label class="notify-option"><input name="notify" type="checkbox" checked ${can('schedules.manage') ? '' : 'disabled'}> Notify workspace members</label><button class="primary-btn" ${can('schedules.manage') ? '' : 'disabled'}>Create schedule</button></form><div class="schedule-list">${state.schedules.length ? state.schedules.map((schedule) => `<article><span class="schedule-status ${schedule.status.toLowerCase()}"></span><div><b>${escapeHtml(schedule.name)}</b><small>${escapeHtml(schedule.workflow)} · ${escapeHtml(schedule.cadence)}</small><small>Next ${escapeHtml(scheduleDate(schedule.nextRunAt, schedule.nextRun || '—'))} · Last ${escapeHtml(scheduleDate(schedule.lastRunAt, schedule.lastRun || 'Not sent yet'))}</small></div><em class="status-pill ${schedule.status === 'Active' ? 'scheduled' : ''}">${schedule.status}</em><button class="secondary-btn compact" data-run-schedule="${schedule.id}" ${can('schedules.manage') && schedule.status === 'Active' && schedule.notify ? '' : 'disabled'}>Send now</button><button class="text-btn" data-toggle-schedule="${schedule.id}" ${can('schedules.manage') ? '' : 'disabled'}>${schedule.status === 'Active' ? 'Pause' : 'Activate'}</button></article>`).join('') : '<p class="empty-state">No reminders yet. Create one above to get started.</p>'}</div><div class="notification-preferences"><h3>Notification behavior</h3><p>Scheduled reminders appear in the notification bell and open the relevant Wave page.</p><button class="secondary-btn" id="markAllNotificationsRead">Mark all notifications read</button></div></article>`;
     if (currentSettingsTab === 'Account & cloud') body = `<article class="module-card settings-main cloud-account-panel"><div class="module-card-head"><div><h3>Account & cloud workspace</h3><p>Move from one-browser demo storage to a private account-backed workspace.</p></div><span class="cloud-status ${cloudStatus.authenticated ? 'connected' : cloudStatus.configured ? 'ready' : 'local'}">${cloudStatus.authenticated ? 'Cloud connected' : cloudStatus.configured ? 'Ready to sign in' : 'Local beta mode'}</span></div>${!cloudStatus.configured ? `<div class="cloud-setup"><h3>Cloud connection not configured</h3><p>Wave is safely continuing in local beta mode. Connect a Supabase project using the repository setup guide to enable real accounts and private cloud sync.</p><ol><li>Create a Supabase project.</li><li>Run <code>supabase/schema.sql</code> in its SQL editor.</li><li>Add the public project URL and anon key to <code>config.js</code>.</li><li>Redeploy and return here to create an account.</li></ol><a class="primary-btn" href="https://github.com/Andallyn/Wave/blob/main/docs/CLOUD_SETUP.md" target="_blank" rel="noopener">Open setup guide</a></div>` : cloudStatus.authenticated ? `<div class="cloud-connected"><span class="avatar">${escapeHtml((cloudStatus.email || 'U').slice(0, 2).toUpperCase())}</span><div><b>${escapeHtml(cloudStatus.email)}</b><small>Authenticated with Supabase · private workspace policy enabled</small></div></div><div class="cloud-actions"><button class="primary-btn" id="saveCloudNow" type="button">Save to cloud now</button><button class="secondary-btn" id="importLocalCloud" type="button">Import this browser workspace</button><button class="reset-btn" id="cloudSignOut" type="button">Sign out</button></div><div class="beta-notice"><b>Importing replaces your cloud workspace.</b><p>Your current browser data remains available locally. Wave never uses a Supabase service-role key in the browser.</p></div>` : `<div class="auth-grid"><form id="cloudSignInForm" class="cloud-auth-form"><h3>Sign in</h3><p>Open your private Wave workspace.</p><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" autocomplete="current-password" minlength="8" required></label><button class="primary-btn" type="submit">Sign in</button></form><form id="cloudSignUpForm" class="cloud-auth-form"><h3>Create beta account</h3><p>Your Supabase project may require email confirmation.</p><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button class="secondary-btn" type="submit">Create account</button></form></div>`}<p class="cloud-message" role="status">${escapeHtml(cloudStatus.message || '')}</p></article>`;
     if (currentSettingsTab === 'Reliability') {
       const diagnostics = readDiagnostics(); const stateBytes = new Blob([JSON.stringify(state)]).size; let lastSaved = 'Not saved in this browser yet';
@@ -501,20 +518,47 @@ const views = {
       body = `<article class="module-card settings-main reliability-panel"><div class="module-card-head"><div><h3>Reliability Center</h3><p>Check browser health, preserve a recovery copy, and inspect recent client errors.</p></div><span class="safe-chip">Wave ${WAVE_APP_VERSION}</span></div><div class="reliability-grid"><div><small>Application</small><b>Ready</b></div><div><small>Storage mode</small><b>${cloudStatus.authenticated ? 'Cloud + browser' : 'Browser only'}</b></div><div><small>Workspace size</small><b>${Math.max(1, Math.round(stateBytes / 1024))} KB</b></div><div><small>Last browser save</small><b>${escapeHtml(lastSaved)}</b></div></div><div class="recovery-card"><div><h3>Recovery backup</h3><p>Download a complete workspace copy before major testing. Restore validates the file before replacing browser data.</p></div><div class="cloud-actions"><button class="primary-btn" id="downloadRecovery" type="button">Download recovery backup</button><button class="secondary-btn" id="chooseRecovery" type="button">Restore from backup</button><input id="recoveryFile" type="file" accept="application/json,.json" hidden></div><div class="beta-notice"><b>Recovery files may contain workspace information.</b><p>Store them securely and review them before sharing.</p></div></div><div class="diagnostic-head"><div><h3>Recent diagnostics</h3><p>Stored only in this browser and limited to the 20 most recent events.</p></div><div><button class="secondary-btn" id="runReliabilityCheck" type="button">Run checks</button><button class="reset-btn" id="clearDiagnostics" type="button">Clear log</button></div></div><div class="diagnostic-list">${diagnostics.length ? diagnostics.map((item) => `<div class="diagnostic-row"><span class="status-dot ${item.kind === 'Check passed' ? '' : 'warn'}"></span><div><b>${escapeHtml(item.kind)} · ${escapeHtml(item.message)}</b><small>${escapeHtml(new Date(item.time).toLocaleString())} · ${escapeHtml(item.page)}${item.detail ? ` · ${escapeHtml(item.detail)}` : ''}</small></div></div>`).join('') : '<div class="empty-state">No browser errors have been recorded.</div>'}</div><button class="text-btn" id="exportDiagnostics" type="button">Download diagnostic report →</button></article>`;
     }
     if (currentSettingsTab === 'Beta & data') body = `<article class="module-card settings-main beta-data-panel"><div class="module-card-head"><div><h3>Beta testing & data</h3><p>Understand what this preview stores, export your work, and report useful feedback.</p></div><span class="beta-status">Browser-only beta</span></div><div class="beta-notice"><b>Your Wave data currently stays in this browser.</b><p>It is not shared with other testers or backed up to a Wave account. Do not enter passwords, payment credentials, private keys, or confidential client information.</p></div><div class="beta-actions"><button class="primary-btn" id="openBetaGuide" type="button">View testing guide</button><button class="secondary-btn" id="exportWorkspace" type="button">Export workspace data</button></div><form id="betaFeedbackForm" class="beta-feedback"><h3>Prepare a feedback report</h3><p>Wave downloads your report as a file so you can share it with the product team. This preview does not transmit it automatically.</p><div class="form-row"><label>Feedback type<select name="type"><option>Bug</option><option>Confusing experience</option><option>Feature request</option><option>What worked well</option></select></label><label>Area<select name="area"><option>Overall experience</option><option>Tasks & approvals</option><option>Content & campaigns</option><option>Customers & partnerships</option><option>Finance & analytics</option><option>Mobile experience</option></select></label></div><label>What happened or what would help?<textarea name="details" rows="5" required maxlength="1500" placeholder="Include what you tried, what you expected, and what happened."></textarea></label><label>Contact (optional)<input name="contact" type="email" placeholder="you@example.com"></label><button class="primary-btn" type="submit">Download feedback report</button></form><div class="legal-links"><a href="privacy.html" target="_blank" rel="noopener">Privacy notice</a><a href="terms.html" target="_blank" rel="noopener">Beta terms</a><a href="https://github.com/Andallyn/Wave/issues/new" target="_blank" rel="noopener">Report on GitHub</a></div><button class="reset-btn" id="resetDemo">Reset demo workspace</button></article>`;
+    const invitation = currentSettingsTab === 'Account & cloud' && pendingInvitation()
+      ? `<div class="beta-notice invite-notice"><b>Join a Wave workspace</b><p>${cloudStatus.authenticated ? 'Use the account that received this invitation.' : 'Sign in or create an account with the invited email address.'}</p>${cloudStatus.authenticated ? '<button type="button" class="secondary-btn" id="joinWorkspaceInvite">Retry invitation</button>' : ''}</div>`
+      : '';
     return `${pageHeader('Workspace Settings', 'Control brand context, agent boundaries, roles, and accountability.')}
+      ${invitation}
       <section class="settings-layout">${nav}${body}</section>`;
   }
 };
 
-function runSchedule(id, automatic = false) {
+function scheduleDate(iso, fallback) {
+  return iso ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(new Date(iso)) + ' UTC' : fallback;
+}
+
+async function runSchedule(id, automatic = false, button) {
   if (!automatic && !requirePermission('schedules.manage', 'run schedules')) return;
-  const schedule = state.schedules.find((item) => item.id === id); if (!schedule || schedule.status !== 'Active') return;
+  const schedule = state.schedules.find((item) => String(item.id) === String(id));
+  if (!schedule || schedule.status !== 'Active' || (!automatic && !schedule.notify)) return;
+  if (window.WaveCloud?.workspaceId()) {
+    let sent = false;
+    button.disabled = true;
+    try {
+      const count = await window.WaveCloud.sendReminderNow(schedule.id);
+      sent = true;
+      const [schedules, notifications] = await Promise.all([window.WaveCloud.loadSchedules(), window.WaveCloud.loadNotifications()]);
+      state.schedules = schedules;
+      state.notifications = notifications;
+      renderNotifications();
+      if (currentPage === 'Settings' && currentSettingsTab === 'Schedules & notifications') navigate('Settings');
+      toast(count ? `Reminder sent to ${count} workspace ${count === 1 ? 'member' : 'members'}.` : 'This reminder is muted.');
+    } catch (error) {
+      toast(sent ? 'Reminder sent. Reload to refresh the schedule and notifications.' : error.message);
+    } finally { button.disabled = false; }
+    return;
+  }
   const now = new Date(); schedule.lastRun = 'just now'; schedule.nextRun = schedule.cadence;
-  const title = `${schedule.workflow} completed`;
-  if (schedule.notify) addNotification(title, `${schedule.name} · ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, schedule.workflow === 'Daily briefing' ? 'Briefing' : schedule.workflow === 'Campaign report' ? 'Analytics' : 'Command Center');
-  recordActivity('↻', `${automatic ? 'Scheduled' : 'Manual'} run completed: ${schedule.name}`, { actor: 'Operations Coordinator', module: 'Automation Rules', category: 'Operations', evidence: schedule.cadence }); persist();
+  const destinations = { 'Daily briefing': 'Briefing', 'Campaign report': 'Analytics', 'Community digest': 'Community', 'Partnership follow-up': 'Partnerships' };
+  if (schedule.notify) addNotification(`${schedule.workflow} reminder`, `${schedule.name} · ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, destinations[schedule.workflow] || 'Command Center');
+  recordActivity('↻', `Demo reminder: ${schedule.name}`, { actor: 'Operations Coordinator', module: 'Automation Rules', category: 'Operations', evidence: schedule.cadence });
+  renderNotifications();
   if (!automatic && currentPage === 'Settings') navigate('Settings');
-  if (!automatic) toast(`${schedule.name} completed. Notification created.`);
+  if (!automatic) toast('Demo reminder added to this browser.');
 }
 
 function renderNotifications() {
@@ -657,13 +701,20 @@ function attachModuleEvents(page) {
   $$('[data-sync-connector]').forEach((button) => button.addEventListener('click', () => { const connector = state.connectors.find((item) => item.id === button.dataset.syncConnector); if (!connector) return; connector.status = 'Healthy'; connector.lastSync = 'just now'; connector.records += Math.ceil(Math.random() * 5); recordActivity('↗', `Synced ${connector.name} connector`, { actor: 'Alex Morgan', module: 'Agent Operations', category: 'Operations', evidence: `${connector.records} records available · connector healthy` }); navigate('Agent Operations'); toast(`${connector.name} sync complete.`); }));
   $$('[data-settings-tab]').forEach((button) => button.addEventListener('click', () => { currentSettingsTab = button.dataset.settingsTab; navigate('Settings'); }));
   $$('[data-setup-target]').forEach((button) => button.addEventListener('click', () => { currentSettingsTab = button.dataset.setupTarget; navigate('Settings'); }));
-  $('#restartOnboarding')?.addEventListener('click', () => {
-    const dialog = $('#betaWelcomeDialog');
-    if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', '');
-  });
-  $('#workspaceForm')?.addEventListener('submit', (event) => {
+  $('#restartOnboarding')?.addEventListener('click', openOnboarding);
+  $('#workspaceForm')?.addEventListener('submit', async (event) => {
     event.preventDefault(); if (!requirePermission('workspace.manage', 'change workspace settings')) return;
-    const data = new FormData(event.currentTarget); state.workspace.name = String(data.get('name') || '').trim(); state.workspace.type = String(data.get('type') || 'Growth workspace');
+    const data = new FormData(event.currentTarget);
+    const name = String(data.get('name') || '').trim();
+    const type = String(data.get('type') || 'Growth workspace');
+    if (name.length < 2 || name.length > 100) { toast('Enter a workspace name between 2 and 100 characters.'); return; }
+    if (window.WaveCloud?.workspaceId()) {
+      try { await window.WaveCloud.updateWorkspace(name, type); }
+      catch (error) { toast(error.message); return; }
+    }
+    state.workspace.name = name;
+    state.workspace.type = type;
+    renderWorkspaceButton();
     if (!state.onboarding.completedSteps.includes('workspace')) state.onboarding.completedSteps.push('workspace');
     recordActivity('W', `Updated workspace: ${state.workspace.name}`, { actor: currentMember().name, module: 'Settings', category: 'Decision', evidence: state.workspace.type }); persist(); navigate('Settings'); toast('Workspace settings saved.');
   });
@@ -678,11 +729,18 @@ function attachModuleEvents(page) {
     }
     state.invitations.unshift({ id: cloudInvite?.id || Date.now(), email, role, status: 'Pending', invitedBy: currentMember().name, createdAt: 'just now', inviteUrl: cloudInvite?.inviteUrl || '' });
     if (!state.onboarding.completedSteps.includes('team')) state.onboarding.completedSteps.push('team');
-    addNotification('Workspace invitation prepared', `${email} · ${role}`, 'Settings'); recordActivity('♙', `Invited ${email} as ${role}`, { actor: currentMember().name, module: 'Settings', category: 'Decision', evidence: 'Pending invitation' }); persist(); navigate('Settings'); toast(`Invitation prepared for ${email}.`);
+    addNotification('Workspace invitation prepared', `${email} · ${role}`, 'Settings'); recordActivity('♙', `Invited a teammate as ${role}`, { actor: currentMember().name, module: 'Settings', category: 'Decision', evidence: 'Pending invitation' }); persist(); navigate('Settings'); toast(cloudInvite ? 'Invitation ready. Copy the link to share it with your teammate.' : 'Demo invitation created. Sign in to share a real link.');
   });
-  $$('[data-cancel-invite]').forEach((button) => button.addEventListener('click', () => {
-    if (!requirePermission('members.invite', 'cancel invitations')) return; const invitation = state.invitations.find((item) => item.id === Number(button.dataset.cancelInvite)); if (!invitation) return;
-    state.invitations = state.invitations.filter((item) => item.id !== invitation.id); recordActivity('♙', `Cancelled invitation for ${invitation.email}`, { actor: currentMember().name, module: 'Settings', category: 'Decision' }); persist(); navigate('Settings'); toast('Invitation cancelled.');
+  $$('[data-cancel-invite]').forEach((button) => button.addEventListener('click', async () => {
+    if (!requirePermission('members.invite', 'cancel invitations')) return;
+    const invitation = state.invitations.find((item) => String(item.id) === button.dataset.cancelInvite);
+    if (!invitation) return;
+    button.disabled = true;
+    if (window.WaveCloud?.workspaceId()) {
+      try { await window.WaveCloud.cancelInvitation(invitation.id); }
+      catch (error) { button.disabled = false; toast(error.message); return; }
+    }
+    state.invitations = state.invitations.filter((item) => item.id !== invitation.id); recordActivity('♙', 'Cancelled a workspace invitation', { actor: currentMember().name, module: 'Settings', category: 'Decision' }); persist(); navigate('Settings'); toast('Invitation cancelled.');
   }));
   $$('[data-copy-invite]').forEach((button) => button.addEventListener('click', async () => {
     const invitation = state.invitations.find((item) => String(item.id) === button.dataset.copyInvite); if (!invitation?.inviteUrl) return;
@@ -695,19 +753,52 @@ function attachModuleEvents(page) {
     if (!state.onboarding.completedSteps.includes('brand')) state.onboarding.completedSteps.push('brand');
     recordActivity('◈', `Updated brand memory for ${state.brandProfile.name}`, { actor: currentMember().name, module: 'Settings', category: 'Operations', evidence: `Brand profile updated · previous name: ${previous}` }); persist(); navigate('Settings'); toast('Brand memory saved and shared with Wave agents.');
   });
-  $$('[data-member-role]').forEach((select) => select.addEventListener('change', () => {
-    if (!requirePermission('members.manage', 'change member roles')) { navigate('Settings'); return; } const member = state.members.find((item) => item.id === Number(select.dataset.memberRole)); if (!member || member.id === state.workspace.currentMemberId) return; const previous = member.role; member.role = select.value;
+  $$('[data-member-role]').forEach((select) => select.addEventListener('change', async () => {
+    if (!requirePermission('members.manage', 'change member roles')) { navigate('Settings'); return; }
+    const member = state.members.find((item) => String(item.id) === select.dataset.memberRole);
+    if (!member || member.id === state.workspace.currentMemberId) return;
+    const previous = member.role;
+    const nextRole = select.value;
+    select.disabled = true;
+    if (window.WaveCloud?.workspaceId()) {
+      try { await window.WaveCloud.changeMemberRole(member.id, nextRole); }
+      catch (error) { select.value = previous; select.disabled = false; toast(error.message); return; }
+    }
+    member.role = nextRole;
     addNotification('Workspace role changed', `${member.name} is now ${member.role}`, 'Settings'); recordActivity('♙', `Changed ${member.name}'s role to ${member.role}`, { actor: currentMember().name, module: 'Settings', category: 'Decision', evidence: `Access changed from ${previous} to ${member.role}` }); persist(); navigate('Settings'); toast(`${member.name} is now a ${member.role}.`);
   }));
-  $('#scheduleForm')?.addEventListener('submit', (event) => {
+  $('#scheduleForm')?.addEventListener('submit', async (event) => {
     event.preventDefault(); if (!requirePermission('schedules.manage', 'create schedules')) return; const data = new FormData(event.currentTarget);
-    state.schedules.unshift({ id: Date.now(), name: String(data.get('name') || '').trim(), workflow: String(data.get('workflow')), cadence: String(data.get('cadence')), nextRun: String(data.get('cadence')), status: 'Active', notify: data.get('notify') === 'on', lastRun: 'Not run yet' });
+    const button = event.currentTarget.querySelector('button[type="submit"], button:not([type])');
+    if (button.disabled) return;
+    const name = String(data.get('name') || '').trim();
+    if (name.length < 2 || name.length > 120) { toast('Enter a reminder name between 2 and 120 characters.'); return; }
+    let schedule = { id: Date.now(), name, workflow: String(data.get('workflow')), cadence: String(data.get('cadence')), nextRun: String(data.get('cadence')), status: 'Active', notify: data.get('notify') === 'on', lastRun: 'Not sent yet' };
+    button.disabled = true;
+    if (window.WaveCloud?.workspaceId()) {
+      try { schedule = await window.WaveCloud.createSchedule(schedule); }
+      catch (error) { button.disabled = false; toast(error.message); return; }
+    }
+    state.schedules.unshift(schedule);
     if (!state.onboarding.completedSteps.includes('schedule')) state.onboarding.completedSteps.push('schedule');
-    recordActivity('□', `Created schedule: ${data.get('name')}`, { actor: currentMember().name, module: 'Automation Rules', category: 'Operations', evidence: String(data.get('cadence')) }); persist(); navigate('Settings'); toast('Schedule created and activated.');
+    recordActivity('□', `Created schedule: ${name}`, { actor: currentMember().name, module: 'Automation Rules', category: 'Operations', evidence: schedule.cadence }); navigate('Settings'); toast('Reminder schedule created.');
   });
-  $$('[data-run-schedule]').forEach((button) => button.addEventListener('click', () => runSchedule(Number(button.dataset.runSchedule))));
-  $$('[data-toggle-schedule]').forEach((button) => button.addEventListener('click', () => {
-    if (!requirePermission('schedules.manage', 'change schedules')) return; const schedule = state.schedules.find((item) => item.id === Number(button.dataset.toggleSchedule)); if (!schedule) return; schedule.status = schedule.status === 'Active' ? 'Paused' : 'Active'; persist(); navigate('Settings'); toast(`${schedule.name} ${schedule.status.toLowerCase()}.`);
+  $$('[data-run-schedule]').forEach((button) => button.addEventListener('click', () => runSchedule(button.dataset.runSchedule, false, button)));
+  $$('[data-toggle-schedule]').forEach((button) => button.addEventListener('click', async () => {
+    if (!requirePermission('schedules.manage', 'change schedules')) return;
+    const schedule = state.schedules.find((item) => String(item.id) === button.dataset.toggleSchedule);
+    if (!schedule) return;
+    const enabled = schedule.status !== 'Active';
+    button.disabled = true;
+    if (window.WaveCloud?.workspaceId()) {
+      try { Object.assign(schedule, await window.WaveCloud.setScheduleEnabled(schedule.id, enabled)); }
+      catch (error) { button.disabled = false; toast(error.message); return; }
+    } else {
+      schedule.status = enabled ? 'Active' : 'Paused';
+      persist();
+    }
+    navigate('Settings');
+    toast(`${schedule.name} ${schedule.status.toLowerCase()}.`);
   }));
   $('#markAllNotificationsRead')?.addEventListener('click', () => { const ids = state.notifications.filter((item) => !item.read).map((item) => item.id); state.notifications.forEach((item) => { item.read = true; }); window.WaveCloud?.markNotificationsRead?.(ids).catch((error) => captureDiagnostic('Notification sync error', error.message)); persist(); renderNotifications(); toast('All notifications marked as read.'); });
   $('#downloadRecovery')?.addEventListener('click', () => {
@@ -740,15 +831,39 @@ function attachModuleEvents(page) {
   const handleCloudAuth = async (event, action) => {
     event.preventDefault(); const data = new FormData(event.currentTarget); const email = String(data.get('email') || '').trim(); const password = String(data.get('password') || '');
     const button = event.currentTarget.querySelector('button[type="submit"]'); if (button) button.disabled = true;
-    try { const result = await window.WaveCloud[action](email, password); cloudStatus = result.status; toast(result.message); if (result.remote) { window.localStorage.setItem(STATE_KEY, JSON.stringify(result.remote)); window.location.reload(); return; } navigate('Settings'); }
+    try {
+      const result = await window.WaveCloud[action](email, password);
+      cloudStatus = result.status;
+      if (pendingInvitation() && cloudStatus.authenticated) { await joinPendingInvitation(); return; }
+      if (result.remote) applyCloudWorkspace(result.remote);
+      if (pendingInvitation() && action === 'signUp') cloudStatus.message = 'Confirm your email, then return to this invitation link to join.';
+      navigate('Settings');
+      toast(pendingInvitation() ? cloudStatus.message : result.message);
+    }
     catch (error) { cloudStatus = { ...cloudStatus, message: error.message || 'Cloud account request failed.' }; navigate('Settings'); toast(cloudStatus.message); }
   };
   $('#cloudSignInForm')?.addEventListener('submit', (event) => handleCloudAuth(event, 'signIn'));
   $('#cloudSignUpForm')?.addEventListener('submit', (event) => handleCloudAuth(event, 'signUp'));
-  $('#cloudSignOut')?.addEventListener('click', async () => { await window.WaveCloud.signOut(); cloudStatus = window.WaveCloud.status(); navigate('Settings'); toast('Signed out. This browser remains in local beta mode.'); });
+  if (window.WaveCloud?.workspaceId()) {
+    $('#importLocalCloud')?.remove();
+    const importNotice = $('.cloud-account-panel .beta-notice');
+    if (importNotice) importNotice.textContent = 'This shared workspace is stored in your Wave account.';
+    const saveButton = $('#saveCloudNow');
+    if (saveButton) saveButton.disabled = !can('work.manage');
+  }
+  $('#joinWorkspaceInvite')?.addEventListener('click', async (event) => {
+    event.currentTarget.disabled = true;
+    await joinPendingInvitation();
+  });
+  $('#cloudSignOut')?.addEventListener('click', async () => {
+    try {
+      await window.WaveCloud.signOut();
+      toast('Signed out. Showing only this browser’s demo workspace.');
+    } catch (error) { toast(error.message); }
+  });
   $('#saveCloudNow')?.addEventListener('click', async () => { try { await window.WaveCloud.saveWorkspace(state); cloudStatus = window.WaveCloud.status(); navigate('Settings'); toast('Workspace saved securely to the cloud.'); } catch (error) { toast(error.message); } });
   $('#importLocalCloud')?.addEventListener('click', async () => { if (!window.confirm('Replace your cloud workspace with the data currently stored in this browser?')) return; try { await window.WaveCloud.saveWorkspace(state); cloudStatus = window.WaveCloud.status(); navigate('Settings'); toast('Browser workspace imported to your cloud account.'); } catch (error) { toast(error.message); } });
-  $('#openBetaGuide')?.addEventListener('click', () => { const dialog = $('#betaWelcomeDialog'); if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', ''); });
+  $('#openBetaGuide')?.addEventListener('click', openOnboarding);
   $('#exportWorkspace')?.addEventListener('click', () => {
     const payload = { exportedAt: new Date().toISOString(), version: 1, notice: 'Wave browser beta export. Review before sharing.', workspace: state };
     const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })); link.download = 'wave-workspace-export.json'; link.click(); URL.revokeObjectURL(link.href); toast('Workspace data exported. Store the file securely.');
@@ -815,7 +930,13 @@ function attachModuleEvents(page) {
   }));
   $('#generateContent')?.addEventListener('click', async (event) => {
     const button = event.currentTarget; button.disabled = true; button.textContent = '✦ Generating…';
-    const ideas = [
+    const brand = state.brandProfile;
+    const customBrand = state.onboarding.completed || brand.name !== defaults.brandProfile.name;
+    const ideas = customBrand ? [
+      { title: `Meet ${brand.name}`, channel: 'LinkedIn', campaign: 'Unassigned', copy: `Meet ${brand.name}. [Explain what you offer and who it helps.]\n\n[Add an example and one action readers can take.]` },
+      { title: `What's next for ${brand.name}?`, channel: 'X thread', campaign: 'Unassigned', copy: `Here's what we're working toward at ${brand.name}: ${brand.objectives || '[add your current goal]'}.\n\n[Share one recent step and tell readers how to follow along.]` },
+      { title: `A quick guide from ${brand.name}`, channel: 'LinkedIn', campaign: 'Unassigned', copy: `For ${brand.audience || '[your audience]'}: [name a common problem].\n\n[Show a useful first step, give an example, and invite a question.]` }
+    ] : [
       { title: 'Builder spotlight: shipping on Nova', channel: 'LinkedIn', campaign: 'Ecosystem', copy: 'Meet the builders turning open infrastructure into useful products for real communities.' },
       { title: 'Three lessons from the latest testnet milestone', channel: 'X thread', campaign: 'Mainnet launch', copy: 'What the latest testnet taught us about resilience, developer experience, and the path to mainnet.' },
       { title: 'Community questions, answered', channel: 'LinkedIn', campaign: 'Education', copy: 'A concise guide to the questions builders and community members asked most often this week.' }
@@ -824,7 +945,7 @@ function attachModuleEvents(page) {
     try {
       const token = window.WaveCloud?.accessToken?.();
       if (!cloudStatus.authenticated || !token) throw new Error('AI gateway requires a connected cloud account.');
-      const response = await fetch('/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ task: 'content_draft', brand: state.brandProfile, brief: { goal: 'Mainnet awareness', audience: state.brandProfile.audience, channel: 'LinkedIn or X thread' } }) });
+      const response = await fetch('/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ task: 'content_draft', brand: state.brandProfile, brief: { goal: state.brandProfile.objectives || 'Introduce the brand to its audience', audience: state.brandProfile.audience, channel: 'LinkedIn or X thread' } }) });
       const payload = await response.json(); if (!response.ok) throw new Error(payload.error || 'AI generation failed.');
       draft = payload.draft; source = `OpenAI · ${payload.model}`;
     } catch (error) {
@@ -896,6 +1017,7 @@ function closeTaskDialog() {
 
 function attachHomeEvents() {
   renderTasks(); renderAgents(); renderActivity(); updateApprovalBadge();
+  $('#setupFromHome')?.addEventListener('click', openOnboarding);
   $('#taskFilters')?.addEventListener('click', (event) => { if (!event.target.dataset.filter) return; currentFilter = event.target.dataset.filter; $$('#taskFilters button').forEach((button) => button.classList.toggle('active', button === event.target)); renderTasks(); });
   $$('[data-open-task]').forEach((button) => button.addEventListener('click', openTaskDialog));
   $$('[data-page-link]').forEach((button) => button.addEventListener('click', () => navigate(button.dataset.pageLink)));
@@ -979,45 +1101,132 @@ document.addEventListener('click', (event) => {
 });
 
 const betaWelcomeDialog = $('#betaWelcomeDialog');
-$('#betaWelcomeForm')?.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const data = new FormData(event.currentTarget);
-  state.workspace.name = String(data.get('workspaceName') || state.workspace.name).trim();
-  state.brandProfile.name = String(data.get('brandName') || state.brandProfile.name).trim();
-  state.brandProfile.audience = String(data.get('audience') || state.brandProfile.audience).trim();
-  state.brandProfile.voice = String(data.get('voice') || state.brandProfile.voice).trim();
-  state.brandProfile.objectives = String(data.get('objectives') || state.brandProfile.objectives).trim();
-  const member = currentMember(); if (member) member.role = String(data.get('ownerRole') || member.role);
-  state.onboarding.completed = true; state.onboarding.completedSteps = ['workspace', 'brand'];
-  if (data.get('dailyBriefing') === 'on') {
-    const existing = state.schedules.find((item) => item.workflow === 'Daily briefing');
-    if (!existing) state.schedules.unshift({ id: Date.now(), name: 'Weekday daily briefing', workflow: 'Daily briefing', cadence: 'Weekdays at 09:00', nextRun: 'Tomorrow, 09:00', status: 'Active', notify: true, lastRun: 'Not run yet' });
-    state.onboarding.completedSteps.push('schedule');
-  }
-  recordActivity('W', `Completed workspace setup for ${state.workspace.name}`, { actor: member?.name || 'Workspace owner', module: 'Settings', category: 'Operations', evidence: `${state.brandProfile.name} · ${state.brandProfile.objectives}` });
-  persist();
-  if (cloudStatus.authenticated && window.WaveCloud?.bootstrapWorkspace && !window.WaveCloud.workspaceId()) {
-    try { const workspaceId = await window.WaveCloud.bootstrapWorkspace(state.workspace.name, state.workspace.type); state.workspace.id = workspaceId; await window.WaveCloud.saveWorkspace(state); }
-    catch (error) { captureDiagnostic('Cloud setup error', error.message, 'Workspace remains available locally'); toast('Workspace saved locally; cloud setup still needs attention.'); }
-  }
-  try { window.localStorage.setItem('wave-beta-onboarding-v1', 'accepted'); } catch (error) { console.warn(error); }
-  if (typeof betaWelcomeDialog.close === 'function') betaWelcomeDialog.close(); else betaWelcomeDialog.removeAttribute('open');
-  const button = $('#workspaceButton'); if (button) button.querySelector('strong').textContent = state.workspace.name;
-  toast('Workspace created. Invite your team from Settings.');
+const betaWelcomeForm = $('#betaWelcomeForm');
+const onboardingKey = 'wave-beta-onboarding-v1';
+
+function rememberOnboardingChoice() {
+  try { window.localStorage.setItem(onboardingKey, 'accepted'); } catch (error) { console.warn(error); }
+}
+
+function openOnboarding() {
+  if (betaWelcomeDialog.open || !requirePermission('workspace.manage', 'change workspace setup')) return;
+  populateOnboardingForm();
+  $('#waveWelcomeAccount').hidden = !cloudStatus.configured || cloudStatus.authenticated;
+  showOnboardingForm(true);
+  openWelcomeDialog();
+  $('#waveSetupTitle').focus();
+}
+
+function showOnboardingForm(show) {
+  $('#betaWelcomeIntro').hidden = show;
+  betaWelcomeForm.hidden = !show;
+  betaWelcomeDialog.setAttribute('aria-labelledby', show ? 'waveSetupTitle' : 'betaWelcomeTitle');
+  betaWelcomeDialog.setAttribute('aria-describedby', show ? 'waveSetupDescription' : 'betaWelcomeDescription');
+}
+
+function openWelcomeDialog() {
+  if (typeof betaWelcomeDialog.showModal === 'function') betaWelcomeDialog.showModal();
+  else betaWelcomeDialog.setAttribute('open', '');
+}
+
+function populateOnboardingForm() {
+  const fields = betaWelcomeForm.elements;
+  const hasBrandDetails = state.onboarding.completed || state.brandProfile.name !== defaults.brandProfile.name;
+  fields.workspaceName.readOnly = Boolean(window.WaveCloud?.workspaceId());
+  fields.workspaceName.value = state.workspace.name === defaults.workspace.name && !state.onboarding.completed ? '' : state.workspace.name;
+  if (fields.workspaceName.readOnly) fields.workspaceName.value = state.workspace.name;
+  fields.workspaceName.setCustomValidity('');
+  fields.audience.value = hasBrandDetails ? (state.brandProfile.audience || '') : '';
+  fields.objectives.value = hasBrandDetails ? (state.brandProfile.objectives || '') : '';
+  betaWelcomeForm.querySelector('details').open = Boolean(fields.audience.value || fields.objectives.value);
+}
+
+function closeOnboarding() {
+  rememberOnboardingChoice();
+  if (typeof betaWelcomeDialog.close === 'function') betaWelcomeDialog.close();
+  else betaWelcomeDialog.removeAttribute('open');
+  if (document.activeElement === document.body) $('#setupFromHome')?.focus();
+}
+
+function renderWorkspaceButton() {
+  const button = $('#workspaceButton');
+  button.querySelector('.workspace-icon').textContent = state.workspace.name.slice(0, 1).toUpperCase();
+  button.querySelector('strong').textContent = state.workspace.name;
+  button.querySelector('small').textContent = state.workspace.type;
+}
+
+betaWelcomeForm.elements.workspaceName.addEventListener('input', (event) => event.target.setCustomValidity(''));
+$('#startWaveSetup').addEventListener('click', () => {
+  if (!requirePermission('workspace.manage', 'change workspace setup')) return;
+  showOnboardingForm(true);
+  $('#waveSetupTitle').focus();
 });
-document.querySelectorAll('[data-close-beta-guide]').forEach((button) => button.addEventListener('click', () => {
-  if (typeof betaWelcomeDialog.close === 'function') betaWelcomeDialog.close(); else betaWelcomeDialog.removeAttribute('open');
-}));
+$('#backToWaveWelcome').addEventListener('click', () => {
+  showOnboardingForm(false);
+  $('#startWaveSetup').focus();
+});
+$('#waveWelcomeSignIn').addEventListener('click', () => {
+  closeOnboarding();
+  openInvitationAccount();
+  $('#cloudSignInForm input[name="email"]')?.focus();
+});
+betaWelcomeForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!requirePermission('workspace.manage', 'change workspace setup')) return;
+  const submitButton = betaWelcomeForm.querySelector('button[type="submit"]');
+  if (submitButton.disabled) return;
+  const data = new FormData(event.currentTarget);
+  const name = window.WaveCloud?.workspaceId() ? state.workspace.name : String(data.get('workspaceName') || '').trim();
+  if (name.length < (cloudStatus.authenticated ? 2 : 1)) {
+    const field = betaWelcomeForm.elements.workspaceName;
+    field.setCustomValidity(cloudStatus.authenticated ? 'Enter at least two characters.' : 'Enter a brand or workspace name.');
+    field.reportValidity();
+    return;
+  }
+  submitButton.disabled = true;
+  const previousWorkspaceName = state.workspace.name;
+  state.workspace.name = name;
+  const usesExampleBrand = !state.onboarding.completed && state.brandProfile.name === defaults.brandProfile.name;
+  if (usesExampleBrand) {
+    for (const field of ['website', 'voice', 'promise', 'avoid', 'terms']) {
+      if (state.brandProfile[field] === defaults.brandProfile[field]) state.brandProfile[field] = '';
+    }
+  }
+  if (usesExampleBrand || state.brandProfile.name === previousWorkspaceName) state.brandProfile.name = name;
+  state.brandProfile.audience = String(data.get('audience') || '').trim();
+  state.brandProfile.objectives = String(data.get('objectives') || '').trim();
+  state.onboarding.completed = true;
+  state.onboarding.completedSteps = [...new Set([...state.onboarding.completedSteps, 'workspace', 'brand'])];
+  recordActivity('W', `Saved workspace setup for ${name}`, { actor: currentMember()?.name || 'Workspace owner', module: 'Settings' });
+
+  let setupMessage = 'Setup saved. Try generating a draft in Content Studio.';
+  if (cloudStatus.authenticated && window.WaveCloud?.bootstrapWorkspace && !window.WaveCloud.workspaceId()) {
+    try {
+      const workspaceId = await window.WaveCloud.bootstrapWorkspace(state.workspace.name, state.workspace.type);
+      state.workspace.id = workspaceId;
+      cloudWorkspaceLoaded = true;
+      await window.WaveCloud.saveWorkspace(state);
+      applyCloudWorkspace(await window.WaveCloud.loadWorkspace());
+    }
+    catch (error) {
+      captureDiagnostic('Cloud setup error', error.message, 'Workspace remains available locally');
+      setupMessage = 'Setup saved in this browser. Check Settings → Account & cloud to finish cloud setup.';
+    }
+  }
+  renderWorkspaceButton();
+  closeOnboarding();
+  submitButton.disabled = false;
+  navigate('Content Studio');
+  $('#pageTitle').setAttribute('tabindex', '-1');
+  $('#pageTitle').focus();
+  toast(setupMessage);
+});
+$$('[data-close-beta-guide]').forEach((button) => button.addEventListener('click', closeOnboarding));
+betaWelcomeDialog.addEventListener('cancel', rememberOnboardingChoice);
 attachHomeEvents();
-const workspaceButton = $('#workspaceButton');
-if (workspaceButton) workspaceButton.innerHTML = `<span class="workspace-icon">${escapeHtml(state.workspace.name.slice(0, 1).toUpperCase())}</span><span><strong>${escapeHtml(state.workspace.name)}</strong><small>${escapeHtml(state.workspace.type)}</small></span><span class="chevron">⌄</span>`;
+renderWorkspaceButton();
 renderNotifications();
 processDueSchedules();
-try {
-  if (!window.localStorage.getItem('wave-beta-onboarding-v1')) setTimeout(() => {
-    if (typeof betaWelcomeDialog.showModal === 'function') betaWelcomeDialog.showModal(); else betaWelcomeDialog.setAttribute('open', '');
-  }, 250);
-} catch (error) { console.warn(error); }
 window.addEventListener('error', (event) => {
   const source = event.filename ? event.filename.split('/').pop() : 'browser';
   captureDiagnostic('Runtime error', event.message || 'Unknown browser error', `${source}:${event.lineno || 0}:${event.colno || 0}`);
@@ -1031,21 +1240,73 @@ async function initializeWaveCloud() {
   try {
     const result = await window.WaveCloud.init();
     cloudStatus = result.status;
-    const inviteCode = new URLSearchParams(window.location.search).get('invite');
-    if (inviteCode && cloudStatus.authenticated && window.WaveCloud.acceptInvitation) {
-      const invitedWorkspace = await window.WaveCloud.acceptInvitation(inviteCode);
-      window.history.replaceState({}, '', window.location.pathname);
-      if (invitedWorkspace) { window.localStorage.setItem(STATE_KEY, JSON.stringify(invitedWorkspace)); window.location.reload(); return; }
+    if (result.remote) applyCloudWorkspace(result.remote);
+    if (pendingInvitation()) {
+      if (cloudStatus.authenticated) await joinPendingInvitation();
+      else openInvitationAccount();
+      return;
     }
-    if (result.remote) {
-      const remote = JSON.stringify(result.remote); const local = window.localStorage.getItem(STATE_KEY);
-      if (remote !== local) { window.localStorage.setItem(STATE_KEY, remote); window.location.reload(); return; }
-    }
-    if (currentPage === 'Settings' && currentSettingsTab === 'Account & cloud') navigate('Settings');
+    navigate(currentPage);
   } catch (error) {
     cloudStatus = { mode: 'local', configured: true, authenticated: false, email: '', message: error.message || 'Cloud connection unavailable. Local mode remains active.' };
+    if (pendingInvitation()) openInvitationAccount();
   }
 }
-initializeWaveCloud();
+
+function pendingInvitation() {
+  return new URLSearchParams(window.location.search).get('invite');
+}
+
+function applyCloudWorkspace(workspace) {
+  state = hydrateWorkspace(workspace);
+  cloudWorkspaceLoaded = true;
+  renderWorkspaceButton();
+  renderNotifications();
+}
+
+window.addEventListener('wave-cloud-signout', () => {
+  cloudStatus = window.WaveCloud.status();
+  cloudWorkspaceLoaded = false;
+  state = hydrateWorkspace(readStoredState());
+  renderWorkspaceButton();
+  renderNotifications();
+  if (pendingInvitation()) openInvitationAccount();
+  else navigate(currentPage);
+});
+
+function openInvitationAccount() {
+  currentSettingsTab = 'Account & cloud';
+  navigate('Settings');
+}
+
+async function joinPendingInvitation() {
+  try {
+    const workspace = await window.WaveCloud.acceptInvitation(pendingInvitation());
+    applyCloudWorkspace(workspace);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('invite');
+    window.history.replaceState({}, '', url);
+    currentSettingsTab = 'Members & roles';
+    navigate('Settings');
+    toast(`Joined ${state.workspace.name} as ${activeRole()}.`);
+  } catch (error) {
+    cloudStatus.message = error.message || 'Wave could not open this invitation.';
+    openInvitationAccount();
+    toast(cloudStatus.message);
+  }
+}
+initializeWaveCloud().then(() => {
+  if (currentPage !== 'Command Center' || state.onboarding.completed || cloudStatus.authenticated) return;
+  if (new URLSearchParams(window.location.search).has('invite')) return;
+  try {
+    if (!stored && !window.localStorage.getItem(onboardingKey) && !betaWelcomeDialog.open) {
+      populateOnboardingForm();
+      $('#waveWelcomeAccount').hidden = !cloudStatus.configured;
+      showOnboardingForm(false);
+      openWelcomeDialog();
+      $('#betaWelcomeTitle').focus();
+    }
+  } catch (error) { console.warn(error); }
+});
 window.WAVE_READY = true;
 document.documentElement.classList.add('wave-ready');

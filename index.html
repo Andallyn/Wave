@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=9">
+  <link rel="stylesheet" href="styles.css?v=12">
 </head>
 <body>
   <div class="app-shell">
@@ -55,6 +55,10 @@
       </header>
 
       <div class="page" id="pageContent">
+        <section class="example-banner" aria-label="Example data">
+          <div><strong>Example dashboard</strong><p>Explore Wave with sample campaigns, tasks, and activity.</p></div>
+          <button type="button" class="secondary-btn" id="setupFromHome">Set up Wave</button>
+        </section>
         <section class="welcome-row">
           <div><h2>Good morning, Alex <span>👋</span></h2><p>Here’s what your team and agents are moving forward today.</p></div>
           <div class="live-status"><i></i><span><b>All systems operational</b><small>4 agents actively monitoring</small></span></div>
@@ -100,7 +104,37 @@
   <dialog id="taskDialog"><form id="taskForm"><div class="dialog-head"><div><span class="dialog-icon">✓</span><div><h2>Create a new task</h2><p>Route work to a teammate or specialist agent.</p></div></div><button type="button" data-close-task aria-label="Close">×</button></div><label>Task title<input id="taskTitle" required maxlength="80" placeholder="e.g. Review ecosystem campaign brief"></label><div class="form-row"><label>Owner<select id="taskOwner"><option>Alex Morgan</option><option>Maya Chen</option><option>Content Strategist</option><option>Community Guardian</option></select></label><label>Priority<select id="taskPriority"><option>Review</option><option>Urgent</option><option>Standard</option></select></label></div><label>Due date<input id="taskDate" type="date" required></label><div class="dialog-actions"><button type="button" data-close-task class="secondary-btn">Cancel</button><button type="submit" class="primary-btn" id="createTaskButton">Create task</button></div></form></dialog>
   <dialog id="contentDialog"><form id="contentForm"><div class="dialog-head"><div><span class="dialog-icon">✦</span><div><h2>Edit content</h2><p>Review the copy, channel, status, and publishing date.</p></div></div><button type="button" data-close-content aria-label="Close">×</button></div><label>Title<input id="contentTitle" required maxlength="120"></label><label>Copy<textarea id="contentCopy" required maxlength="1200" rows="7"></textarea></label><div class="form-row"><label>Channel<select id="contentChannel"><option>X thread</option><option>LinkedIn</option><option>Blog</option><option>Discord</option></select></label><label>Status<select id="contentStatus"><option>Draft</option><option>Review</option><option>Scheduled</option></select></label></div><label>Publish date<input id="contentDate" placeholder="e.g. Jul 22, 14:00"></label><div class="dialog-actions"><button type="button" data-close-content class="secondary-btn">Cancel</button><button type="submit" class="primary-btn">Save content</button></div></form></dialog>
   <dialog id="contentPreviewDialog"><div class="preview-dialog"><div class="dialog-head"><div><span class="dialog-icon">✦</span><div><h2 id="previewTitle">Content preview</h2><p id="previewMeta"></p></div></div><button type="button" data-close-preview aria-label="Close">×</button></div><div class="preview-copy" id="previewCopy"></div><div class="dialog-actions"><button type="button" data-close-preview class="primary-btn">Done</button></div></div></dialog>
-  <dialog id="betaWelcomeDialog" class="beta-welcome onboarding-dialog"><form id="betaWelcomeForm"><div class="dialog-head"><div><span class="dialog-icon">W</span><div><h2>Set up your Wave workspace</h2><p>Create the shared context your team and agents will use.</p></div></div><button type="button" data-close-beta-guide aria-label="Close">×</button></div><div class="beta-welcome-body onboarding-body"><div class="onboarding-section"><span>1</span><div><h3>Workspace</h3><div class="form-row"><label>Workspace name<input name="workspaceName" value="Nova Protocol" required></label><label>Your role<select name="ownerRole"><option>Owner</option><option>Manager</option><option>Reviewer</option><option>Viewer</option></select></label></div></div></div><div class="onboarding-section"><span>2</span><div><h3>Brand foundation</h3><label>Brand or product name<input name="brandName" value="Nova Protocol" required></label><label>Primary audience<textarea name="audience" rows="2" required>Web3 builders, ecosystem partners, and community operators</textarea></label><label>Voice and tone<textarea name="voice" rows="2" required>Clear, optimistic, technically credible</textarea></label><label>Primary objective<textarea name="objectives" rows="2" required>Grow qualified builder awareness and improve developer activation</textarea></label></div></div><div class="onboarding-section"><span>3</span><div><h3>Operating rhythm</h3><label class="beta-consent"><input name="dailyBriefing" type="checkbox" checked> Prepare a weekday briefing and notify the workspace.</label><label class="beta-consent"><input type="checkbox" required> I understand this is a beta and I will not enter confidential credentials.</label></div></div></div><div class="dialog-actions"><a href="privacy.html" target="_blank" rel="noopener">Privacy notice</a><button type="submit" class="primary-btn">Create workspace</button></div></form></dialog>
+  <dialog id="betaWelcomeDialog" class="beta-welcome onboarding-dialog" aria-labelledby="betaWelcomeTitle" aria-describedby="betaWelcomeDescription">
+    <button type="button" class="onboarding-close" data-close-beta-guide aria-label="Close welcome">×</button>
+    <div class="onboarding-intro" id="betaWelcomeIntro">
+      <div class="onboarding-brand"><span class="brand-mark" aria-hidden="true">W</span><span>Beta</span></div>
+      <h2 id="betaWelcomeTitle" tabindex="-1">Welcome to Wave</h2>
+      <p id="betaWelcomeDescription">Plan campaigns, draft content, and keep track of what needs your attention.</p>
+      <div class="onboarding-choices">
+        <button type="button" data-close-beta-guide class="primary-btn" id="exploreDemo">Explore demo</button>
+        <button type="button" class="secondary-btn" id="startWaveSetup">Set up my brand</button>
+      </div>
+      <p class="onboarding-note">The demo uses sample data and requires no account.</p>
+      <p class="onboarding-sign-in" id="waveWelcomeAccount" hidden>Already have an account? <button type="button" class="text-btn" id="waveWelcomeSignIn">Sign in</button></p>
+    </div>
+    <form id="betaWelcomeForm" hidden>
+      <div class="onboarding-body">
+        <h2 id="waveSetupTitle" tabindex="-1">Set up your brand</h2>
+        <p id="waveSetupDescription">Add a name to get started. You can fill in the rest later.</p>
+        <label>Brand or workspace name<input name="workspaceName" required maxlength="80" placeholder="e.g. Northstar Studio"></label>
+        <details class="onboarding-details">
+          <summary>Add brand details <small>Optional</small></summary>
+          <label>Who are you trying to reach?<textarea name="audience" rows="2" maxlength="240" placeholder="e.g. Independent designers"></textarea></label>
+          <label>What are you working toward?<textarea name="objectives" rows="2" maxlength="240" placeholder="e.g. Launch a new service"></textarea></label>
+        </details>
+        <p class="onboarding-note">When signed out, changes stay in this browser. Please leave out passwords and other confidential credentials. <a href="privacy.html" target="_blank" rel="noopener">Privacy notice</a></p>
+        <div class="onboarding-choices">
+          <button type="submit" class="primary-btn">Save and open Content Studio</button>
+          <button type="button" class="secondary-btn" id="backToWaveWelcome">Back</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
   <dialog id="commandDialog"><div class="command-box"><div class="command-search"><span>⌕</span><input id="commandInput" placeholder="Search pages, tasks, and actions…"><kbd>ESC</kbd></div><div id="commandResults"></div><footer><span>↑↓ Navigate</span><span>↵ Open</span></footer></div></dialog>
   <div class="notification-panel" id="notificationPanel" aria-live="polite"></div>
   <div class="toast" id="toast"><span>✓</span><p></p></div>
@@ -133,8 +167,8 @@
       window.location.reload();
     });
   </script>
-  <script src="config.js?v=1"></script>
-  <script src="cloud.js?v=2"></script>
-  <script src="app.js?v=9" onerror="window.WAVE_BOOT_ERROR='Wave could not download app.js. Check the deployment files and network connection.'"></script>
+  <script src="config.js?v=2"></script>
+  <script src="cloud.js?v=4"></script>
+  <script src="app.js?v=13" onerror="window.WAVE_BOOT_ERROR='Wave could not download app.js. Check the deployment files and network connection.'"></script>
 </body>
 </html>

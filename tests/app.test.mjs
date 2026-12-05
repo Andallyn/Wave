@@ -15,8 +15,8 @@ const scheduler = files.get('api/run-schedules.js');
 const vercel = files.get('vercel.json');
 
 test('loads exactly one canonical application bundle and stylesheet', () => {
-  assert.equal((html.match(/<script src="app\.js\?v=9"/g) || []).length, 1);
-  assert.equal((html.match(/<link rel="stylesheet" href="styles\.css\?v=9"/g) || []).length, 1);
+  assert.equal((html.match(/<script src="app\.js\?v=\d+"/g) || []).length, 1);
+  assert.equal((html.match(/<link rel="stylesheet" href="styles\.css\?v=\d+"/g) || []).length, 1);
   assert.doesNotMatch(html, /wave-app-v\d+\.js/);
 });
 
@@ -56,7 +56,7 @@ test('submits and cancels tasks without native dialog validation deadlocks', () 
 });
 
 test('content and partnership generation mutate persisted workspace state', () => {
-  assert.match(app, /const ideas = \[/);
+  assert.match(app, /ideas\.find\(/);
   assert.match(app, /state\.content\.unshift/);
   assert.match(app, /const candidates = \[/);
   assert.match(app, /state\.leads\.unshift/);
@@ -235,7 +235,7 @@ test('provides governed end-to-end Finance Operations', () => {
   assert.match(app, /pageHeader\('Finance Operations'/);
   ['approvalCount', 'matchStatus', 'reference', 'submittedBy'].forEach((field) => assert.match(app, new RegExp(field)));
   ['data-finance-filter', 'data-select-invoice', 'data-match-invoice', 'data-approve-invoice', 'data-payment-instruction'].forEach((control) => assert.match(app, new RegExp(control)));
-  assert.match(app, /state\.invoices = state\.invoices\.map/);
+  assert.match(app, /workspace\.invoices = workspace\.invoices\.map/);
   assert.match(app, /Dual approval complete/);
   assert.match(app, /Payment instruction sent to the connected provider/);
   assert.match(app, /Wave prepares and records payment instructions/);
@@ -250,7 +250,7 @@ test('provides an approval-gated Partnership CRM', () => {
   assert.match(app, /pageHeader\('Partnership CRM'/);
   ['contact', 'nextStep', 'fitReasons', 'interactions'].forEach((field) => assert.match(app, new RegExp(field)));
   ['data-lead-filter', 'data-select-lead', 'data-add-lead-note', 'data-create-outreach'].forEach((control) => assert.match(app, new RegExp(control)));
-  assert.match(app, /state\.leads = state\.leads\.map/);
+  assert.match(app, /workspace\.leads = workspace\.leads\.map/);
   assert.match(app, /First external outreach/);
   assert.match(app, /Outreach draft routed to Approval Inbox/);
   assert.match(app, /Relationship note saved/);
@@ -264,15 +264,15 @@ test('contains no merge markers or leaked conflict branch labels', () => {
 test('provides safe beta onboarding, export, and feedback workflows', () => {
   ['betaWelcomeDialog', 'betaWelcomeForm', 'wave-beta-onboarding-v1', 'openBetaGuide', 'exportWorkspace', 'betaFeedbackForm', 'wave-workspace-export.json', 'wave-feedback-'].forEach((marker) => assert.match(app + html, new RegExp(marker)));
   assert.match(app, /This preview does not transmit it automatically/);
-  assert.match(html, /I will not enter confidential credentials/);
+  assert.match(html, /leave out passwords and other confidential credentials/);
   assert.match(html, /privacy\.html/);
   assert.match(app + html, /terms\.html/);
 });
 
 test('provides a gated Supabase account and cloud workspace foundation', () => {
   ['Account & cloud', 'cloudSignInForm', 'cloudSignUpForm', 'saveCloudNow', 'importLocalCloud', 'cloudSignOut', 'initializeWaveCloud', 'WaveCloud'].forEach((marker) => assert.ok(app.includes(marker), marker));
-  assert.match(html, /config\.js\?v=1/);
-  assert.match(html, /cloud\.js\?v=2/);
+  assert.match(html, /config\.js\?v=\d+/);
+  assert.match(html, /cloud\.js\?v=\d+/);
   assert.match(app, /service-role key/);
   assert.match(app, /scheduleSave\(state\)/);
 });
@@ -302,7 +302,9 @@ test('provides shared workspaces, invitations, and enforced roles', () => {
 });
 
 test('provides guided onboarding and expanded brand setup', () => {
-  ['Set up your Wave workspace', 'workspaceName', 'brandName', 'dailyBriefing'].forEach((marker) => assert.match(html, new RegExp(marker)));
+  ['Welcome to Wave', 'workspaceName', 'Explore demo', 'Set up my brand', 'Add brand details', 'Save and open Content Studio'].forEach((marker) => assert.match(html, new RegExp(marker)));
+  assert.match(html, /<form id="betaWelcomeForm" hidden>/);
+  assert.doesNotMatch(html, /name="ownerRole"/);
   ['Setup guide', 'onboarding.completedSteps', 'objectives', 'channels', 'restartOnboarding'].forEach((marker) => assert.match(app, new RegExp(marker)));
 });
 
@@ -310,8 +312,11 @@ test('provides persistent schedules and actionable notifications', () => {
   ['schedules:', 'notifications:', 'scheduleForm', 'runSchedule', 'processDueSchedules', 'renderNotifications', 'data-run-schedule', 'markAllNotificationsRead'].forEach((marker) => assert.match(app, new RegExp(marker)));
   ['scheduled_jobs', 'notifications_unread_idx', 'scheduled_jobs_due_idx'].forEach((marker) => assert.match(schema, new RegExp(marker)));
   assert.match(html, /id="notificationPanel" aria-live="polite"/);
-  ['CRON_SECRET', 'SUPABASE_SERVICE_ROLE_KEY', 'scheduled_jobs', 'workspace_members', 'notifications', 'next_run_at'].forEach((marker) => assert.match(scheduler, new RegExp(marker)));
+  ['CRON_SECRET', 'SUPABASE_SERVICE_ROLE_KEY', 'wave_run_due_reminders'].forEach((marker) => assert.match(scheduler, new RegExp(marker)));
   assert.match(vercel, /\/api\/run-schedules/);
-  assert.match(vercel, /\*\/5 \* \* \* \*/);
+  const job = JSON.parse(vercel).crons.find(({ path }) => path === '/api/run-schedules');
+  assert.match(job.schedule, /^(?:[0-5]?\d) (?:[01]?\d|2[0-3]) \* \* \*$/);
+  assert.match(schema, /for update skip locked/i);
+  assert.match(schema, /wave_send_reminder_now/);
   assert.match(cloud, /markNotificationsRead/);
 });
