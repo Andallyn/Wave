@@ -1110,6 +1110,26 @@ function rememberOnboardingChoice() {
 
 function openOnboarding() {
   if (betaWelcomeDialog.open || !requirePermission('workspace.manage', 'change workspace setup')) return;
+  populateOnboardingForm();
+  $('#waveWelcomeAccount').hidden = !cloudStatus.configured || cloudStatus.authenticated;
+  showOnboardingForm(true);
+  openWelcomeDialog();
+  $('#waveSetupTitle').focus();
+}
+
+function showOnboardingForm(show) {
+  $('#betaWelcomeIntro').hidden = show;
+  betaWelcomeForm.hidden = !show;
+  betaWelcomeDialog.setAttribute('aria-labelledby', show ? 'waveSetupTitle' : 'betaWelcomeTitle');
+  betaWelcomeDialog.setAttribute('aria-describedby', show ? 'waveSetupDescription' : 'betaWelcomeDescription');
+}
+
+function openWelcomeDialog() {
+  if (typeof betaWelcomeDialog.showModal === 'function') betaWelcomeDialog.showModal();
+  else betaWelcomeDialog.setAttribute('open', '');
+}
+
+function populateOnboardingForm() {
   const fields = betaWelcomeForm.elements;
   const hasBrandDetails = state.onboarding.completed || state.brandProfile.name !== defaults.brandProfile.name;
   fields.workspaceName.readOnly = Boolean(window.WaveCloud?.workspaceId());
@@ -1118,14 +1138,14 @@ function openOnboarding() {
   fields.workspaceName.setCustomValidity('');
   fields.audience.value = hasBrandDetails ? (state.brandProfile.audience || '') : '';
   fields.objectives.value = hasBrandDetails ? (state.brandProfile.objectives || '') : '';
-  if (typeof betaWelcomeDialog.showModal === 'function') betaWelcomeDialog.showModal();
-  else betaWelcomeDialog.setAttribute('open', '');
+  betaWelcomeForm.querySelector('details').open = Boolean(fields.audience.value || fields.objectives.value);
 }
 
 function closeOnboarding() {
   rememberOnboardingChoice();
   if (typeof betaWelcomeDialog.close === 'function') betaWelcomeDialog.close();
   else betaWelcomeDialog.removeAttribute('open');
+  if (document.activeElement === document.body) $('#setupFromHome')?.focus();
 }
 
 function renderWorkspaceButton() {
@@ -1136,6 +1156,20 @@ function renderWorkspaceButton() {
 }
 
 betaWelcomeForm.elements.workspaceName.addEventListener('input', (event) => event.target.setCustomValidity(''));
+$('#startWaveSetup').addEventListener('click', () => {
+  if (!requirePermission('workspace.manage', 'change workspace setup')) return;
+  showOnboardingForm(true);
+  $('#waveSetupTitle').focus();
+});
+$('#backToWaveWelcome').addEventListener('click', () => {
+  showOnboardingForm(false);
+  $('#startWaveSetup').focus();
+});
+$('#waveWelcomeSignIn').addEventListener('click', () => {
+  closeOnboarding();
+  openInvitationAccount();
+  $('#cloudSignInForm input[name="email"]')?.focus();
+});
 betaWelcomeForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!requirePermission('workspace.manage', 'change workspace setup')) return;
@@ -1265,7 +1299,13 @@ initializeWaveCloud().then(() => {
   if (currentPage !== 'Command Center' || state.onboarding.completed || cloudStatus.authenticated) return;
   if (new URLSearchParams(window.location.search).has('invite')) return;
   try {
-    if (!stored && !window.localStorage.getItem(onboardingKey)) openOnboarding();
+    if (!stored && !window.localStorage.getItem(onboardingKey) && !betaWelcomeDialog.open) {
+      populateOnboardingForm();
+      $('#waveWelcomeAccount').hidden = !cloudStatus.configured;
+      showOnboardingForm(false);
+      openWelcomeDialog();
+      $('#betaWelcomeTitle').focus();
+    }
   } catch (error) { console.warn(error); }
 });
 window.WAVE_READY = true;

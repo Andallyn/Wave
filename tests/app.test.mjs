@@ -302,7 +302,8 @@ test('provides shared workspaces, invitations, and enforced roles', () => {
 });
 
 test('provides guided onboarding and expanded brand setup', () => {
-  ['Welcome to Wave', 'workspaceName', 'Explore demo', 'Save and open Content Studio'].forEach((marker) => assert.match(html, new RegExp(marker)));
+  ['Welcome to Wave', 'workspaceName', 'Explore demo', 'Set up my brand', 'Add brand details', 'Save and open Content Studio'].forEach((marker) => assert.match(html, new RegExp(marker)));
+  assert.match(html, /<form id="betaWelcomeForm" hidden>/);
   assert.doesNotMatch(html, /name="ownerRole"/);
   ['Setup guide', 'onboarding.completedSteps', 'objectives', 'channels', 'restartOnboarding'].forEach((marker) => assert.match(app, new RegExp(marker)));
 });

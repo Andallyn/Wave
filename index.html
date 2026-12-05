@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=11">
+  <link rel="stylesheet" href="styles.css?v=12">
 </head>
 <body>
   <div class="app-shell">
@@ -104,24 +104,34 @@
   <dialog id="taskDialog"><form id="taskForm"><div class="dialog-head"><div><span class="dialog-icon">✓</span><div><h2>Create a new task</h2><p>Route work to a teammate or specialist agent.</p></div></div><button type="button" data-close-task aria-label="Close">×</button></div><label>Task title<input id="taskTitle" required maxlength="80" placeholder="e.g. Review ecosystem campaign brief"></label><div class="form-row"><label>Owner<select id="taskOwner"><option>Alex Morgan</option><option>Maya Chen</option><option>Content Strategist</option><option>Community Guardian</option></select></label><label>Priority<select id="taskPriority"><option>Review</option><option>Urgent</option><option>Standard</option></select></label></div><label>Due date<input id="taskDate" type="date" required></label><div class="dialog-actions"><button type="button" data-close-task class="secondary-btn">Cancel</button><button type="submit" class="primary-btn" id="createTaskButton">Create task</button></div></form></dialog>
   <dialog id="contentDialog"><form id="contentForm"><div class="dialog-head"><div><span class="dialog-icon">✦</span><div><h2>Edit content</h2><p>Review the copy, channel, status, and publishing date.</p></div></div><button type="button" data-close-content aria-label="Close">×</button></div><label>Title<input id="contentTitle" required maxlength="120"></label><label>Copy<textarea id="contentCopy" required maxlength="1200" rows="7"></textarea></label><div class="form-row"><label>Channel<select id="contentChannel"><option>X thread</option><option>LinkedIn</option><option>Blog</option><option>Discord</option></select></label><label>Status<select id="contentStatus"><option>Draft</option><option>Review</option><option>Scheduled</option></select></label></div><label>Publish date<input id="contentDate" placeholder="e.g. Jul 22, 14:00"></label><div class="dialog-actions"><button type="button" data-close-content class="secondary-btn">Cancel</button><button type="submit" class="primary-btn">Save content</button></div></form></dialog>
   <dialog id="contentPreviewDialog"><div class="preview-dialog"><div class="dialog-head"><div><span class="dialog-icon">✦</span><div><h2 id="previewTitle">Content preview</h2><p id="previewMeta"></p></div></div><button type="button" data-close-preview aria-label="Close">×</button></div><div class="preview-copy" id="previewCopy"></div><div class="dialog-actions"><button type="button" data-close-preview class="primary-btn">Done</button></div></div></dialog>
-  <dialog id="betaWelcomeDialog" class="beta-welcome onboarding-dialog" aria-labelledby="betaWelcomeTitle">
-    <form id="betaWelcomeForm">
-      <div class="dialog-head">
-        <div><span class="dialog-icon" aria-hidden="true">W</span><div>
-          <h2 id="betaWelcomeTitle">Welcome to Wave</h2>
-          <p>Explore the demo or add your brand so Wave can help you draft content.</p>
-        </div></div>
-        <button type="button" data-close-beta-guide aria-label="Close setup">×</button>
+  <dialog id="betaWelcomeDialog" class="beta-welcome onboarding-dialog" aria-labelledby="betaWelcomeTitle" aria-describedby="betaWelcomeDescription">
+    <button type="button" class="onboarding-close" data-close-beta-guide aria-label="Close welcome">×</button>
+    <div class="onboarding-intro" id="betaWelcomeIntro">
+      <div class="onboarding-brand"><span class="brand-mark" aria-hidden="true">W</span><span>Beta</span></div>
+      <h2 id="betaWelcomeTitle" tabindex="-1">Welcome to Wave</h2>
+      <p id="betaWelcomeDescription">Plan campaigns, draft content, and keep track of what needs your attention.</p>
+      <div class="onboarding-choices">
+        <button type="button" data-close-beta-guide class="primary-btn" id="exploreDemo">Explore demo</button>
+        <button type="button" class="secondary-btn" id="startWaveSetup">Set up my brand</button>
       </div>
-      <div class="beta-welcome-body onboarding-body">
+      <p class="onboarding-note">The demo uses sample data and requires no account.</p>
+      <p class="onboarding-sign-in" id="waveWelcomeAccount" hidden>Already have an account? <button type="button" class="text-btn" id="waveWelcomeSignIn">Sign in</button></p>
+    </div>
+    <form id="betaWelcomeForm" hidden>
+      <div class="onboarding-body">
+        <h2 id="waveSetupTitle" tabindex="-1">Set up your brand</h2>
+        <p id="waveSetupDescription">Add a name to get started. You can fill in the rest later.</p>
         <label>Brand or workspace name<input name="workspaceName" required maxlength="80" placeholder="e.g. Northstar Studio"></label>
-        <label><span>Who are you trying to reach? <small>Optional</small></span><textarea name="audience" rows="2" maxlength="240" placeholder="e.g. Independent designers"></textarea></label>
-        <label><span>What are you working toward? <small>Optional</small></span><textarea name="objectives" rows="2" maxlength="240" placeholder="e.g. Launch a new service"></textarea></label>
-        <p class="onboarding-note">The demo includes sample data. When signed out, changes stay in this browser. Please leave out passwords and other confidential credentials. <a href="privacy.html" target="_blank" rel="noopener">Privacy notice</a></p>
-      </div>
-      <div class="dialog-actions">
-        <button type="button" data-close-beta-guide class="secondary-btn" id="exploreDemo">Explore demo</button>
-        <button type="submit" class="primary-btn">Save and open Content Studio</button>
+        <details class="onboarding-details">
+          <summary>Add brand details <small>Optional</small></summary>
+          <label>Who are you trying to reach?<textarea name="audience" rows="2" maxlength="240" placeholder="e.g. Independent designers"></textarea></label>
+          <label>What are you working toward?<textarea name="objectives" rows="2" maxlength="240" placeholder="e.g. Launch a new service"></textarea></label>
+        </details>
+        <p class="onboarding-note">When signed out, changes stay in this browser. Please leave out passwords and other confidential credentials. <a href="privacy.html" target="_blank" rel="noopener">Privacy notice</a></p>
+        <div class="onboarding-choices">
+          <button type="submit" class="primary-btn">Save and open Content Studio</button>
+          <button type="button" class="secondary-btn" id="backToWaveWelcome">Back</button>
+        </div>
       </div>
     </form>
   </dialog>
@@ -159,6 +169,6 @@
   </script>
   <script src="config.js?v=2"></script>
   <script src="cloud.js?v=4"></script>
-  <script src="app.js?v=12" onerror="window.WAVE_BOOT_ERROR='Wave could not download app.js. Check the deployment files and network connection.'"></script>
+  <script src="app.js?v=13" onerror="window.WAVE_BOOT_ERROR='Wave could not download app.js. Check the deployment files and network connection.'"></script>
 </body>
 </html>
