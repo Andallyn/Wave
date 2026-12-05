@@ -57,7 +57,7 @@ Add these server-only environment variables to the Vercel project and redeploy:
 - `SUPABASE_SERVICE_ROLE_KEY` — copy the service-role key from Supabase; never place it in `config.js` or browser code.
 - `CRON_SECRET` — create a long random secret. Vercel supplies it to the protected scheduler request.
 
-The existing `SUPABASE_URL` is also required. `vercel.json` invokes `/api/run-schedules` every five minutes. The scheduler processes at most 100 due jobs per run, advances their next-run time, and creates private in-app notifications for workspace members. Confirm the exact cron frequency supported by your Vercel plan before public launch.
+The existing `SUPABASE_URL` is also required. The default schedule in `vercel.json` checks for due jobs once a day during the 09:00 UTC hour. This works on Vercel Hobby, where individual job times are not guaranteed. The scheduler handles at most 100 due jobs per check and can send private in-app notifications. It currently records the check and sends reminders; it does not generate briefing or report content. A plan supporting more frequent cron jobs can use a shorter interval.
 
 ## Rollback
 

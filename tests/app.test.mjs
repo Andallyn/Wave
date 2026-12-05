@@ -313,6 +313,8 @@ test('provides persistent schedules and actionable notifications', () => {
   assert.match(html, /id="notificationPanel" aria-live="polite"/);
   ['CRON_SECRET', 'SUPABASE_SERVICE_ROLE_KEY', 'scheduled_jobs', 'workspace_members', 'notifications', 'next_run_at'].forEach((marker) => assert.match(scheduler, new RegExp(marker)));
   assert.match(vercel, /\/api\/run-schedules/);
-  assert.match(vercel, /\*\/5 \* \* \* \*/);
+  const job = JSON.parse(vercel).crons.find(({ path }) => path === '/api/run-schedules');
+  assert.match(job.schedule, /^(?:[0-5]?\d) (?:[01]?\d|2[0-3]) \* \* \*$/);
+  assert.match(scheduler, /job\.workflow\} reminder/);
   assert.match(cloud, /markNotificationsRead/);
 });

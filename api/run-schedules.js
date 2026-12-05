@@ -37,7 +37,7 @@ module.exports = async function handler(req, res) {
         if (!membersResponse.ok) throw new Error(`Workspace member query failed (${membersResponse.status}).`);
         const members = await membersResponse.json();
         if (members.length) {
-          const notifications = members.map((member) => ({ workspace_id: job.workspace_id, user_id: member.user_id, title: `${job.workflow} completed`, detail: `${job.name} · scheduled background run`, destination: job.workflow === 'Daily briefing' ? 'Briefing' : job.workflow === 'Campaign report' ? 'Analytics' : 'Command Center', level: 'standard' }));
+          const notifications = members.map((member) => ({ workspace_id: job.workspace_id, user_id: member.user_id, title: `${job.workflow} reminder`, detail: `${job.name} · scheduled reminder`, destination: job.workflow === 'Daily briefing' ? 'Briefing' : job.workflow === 'Campaign report' ? 'Analytics' : 'Command Center', level: 'standard' }));
           const notificationResponse = await fetch(`${supabaseUrl}/rest/v1/notifications`, { method: 'POST', headers: { ...headers, Prefer: 'return=minimal' }, body: JSON.stringify(notifications) });
           if (!notificationResponse.ok) throw new Error(`Notification creation failed (${notificationResponse.status}).`);
           notificationsCreated += notifications.length;
@@ -46,7 +46,7 @@ module.exports = async function handler(req, res) {
       const updateResponse = await fetch(`${supabaseUrl}/rest/v1/scheduled_jobs?id=eq.${job.id}`, { method: 'PATCH', headers: { ...headers, Prefer: 'return=minimal' }, body: JSON.stringify({ last_run_at: now.toISOString(), next_run_at: nextRun(job.cadence, now) }) });
       if (!updateResponse.ok) throw new Error(`Scheduled job update failed (${updateResponse.status}).`);
     }
-    return json(res, 200, { jobsRun: jobs.length, notificationsCreated, completedAt: now.toISOString() });
+    return json(res, 200, { jobsRun: Math.min(jobs.length, 100), notificationsCreated, completedAt: now.toISOString() });
   } catch (error) {
     console.error('Wave scheduler error', error);
     return json(res, 500, { error: 'Background scheduling failed.' });
