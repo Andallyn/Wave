@@ -117,6 +117,8 @@ textarea:focus{border-color:#39ae7d;box-shadow:0 0 0 3px #e1f6ed}
 .onboarding-dialog .dialog-actions button{min-height:44px}
 .example-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
 .example-banner p{margin:4px 0 0;color:#53645a}
+.invite-notice{margin-bottom:16px}
+.invite-notice button{margin-top:10px}
 @media(max-width:500px){
   .example-banner{align-items:flex-start;flex-direction:column}
   .onboarding-dialog .dialog-actions>*{width:100%}

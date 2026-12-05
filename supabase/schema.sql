@@ -149,15 +149,35 @@ declare invitation public.workspace_invitations%rowtype;
 begin
   if (select auth.uid()) is null then raise exception 'Authentication required'; end if;
   select * into invitation from public.workspace_invitations
-  where invite_code = code and status = 'Pending' and expires_at > now() for update;
+  where invite_code = code
+    and ((status = 'Pending' and expires_at > now()) or status = 'Accepted')
+  for update;
   if invitation.id is null then raise exception 'Invitation is invalid or expired'; end if;
   if lower(invitation.email) <> lower(coalesce((select auth.jwt() ->> 'email'), '')) then raise exception 'Sign in with the invited email address'; end if;
+  if invitation.status = 'Accepted' then
+    if not public.is_workspace_member(invitation.workspace_id) then raise exception 'Invitation is invalid or expired'; end if;
+    return invitation.workspace_id;
+  end if;
   insert into public.workspace_members(workspace_id, user_id, role)
   values (invitation.workspace_id, (select auth.uid()), invitation.role)
-  on conflict (workspace_id, user_id) do update set role = excluded.role;
+  on conflict (workspace_id, user_id) do nothing;
   update public.workspace_invitations set status = 'Accepted' where id = invitation.id;
   return invitation.workspace_id;
 end;
+$$;
+
+create or replace function public.wave_workspace_roster(target_workspace_id uuid)
+returns table (user_id uuid, role text, email text)
+language sql stable security definer set search_path = '' as $$
+  select m.user_id, m.role,
+    case when m.user_id = (select auth.uid())
+      or (select public.has_workspace_role(target_workspace_id, array['Owner','Manager']))
+      then u.email::text else null end
+  from public.workspace_members m
+  join auth.users u on u.id = m.user_id
+  where m.workspace_id = target_workspace_id
+    and (select public.is_workspace_member(target_workspace_id))
+  order by m.joined_at, m.user_id;
 $$;
 
 alter table public.workspaces enable row level security;
@@ -179,7 +199,7 @@ drop policy if exists "Owners can manage memberships" on public.workspace_member
 create policy "Owners can manage memberships" on public.workspace_members for all to authenticated using ((select public.has_workspace_role(workspace_id, array['Owner']))) with check ((select public.has_workspace_role(workspace_id, array['Owner'])));
 
 drop policy if exists "Members can read invitations" on public.workspace_invitations;
-create policy "Members can read invitations" on public.workspace_invitations for select to authenticated using ((select public.is_workspace_member(workspace_id)));
+create policy "Members can read invitations" on public.workspace_invitations for select to authenticated using ((select public.has_workspace_role(workspace_id, array['Owner','Manager'])));
 drop policy if exists "Managers can create invitations" on public.workspace_invitations;
 create policy "Managers can create invitations" on public.workspace_invitations for insert to authenticated with check (invited_by = (select auth.uid()) and (select public.has_workspace_role(workspace_id, array['Owner','Manager'])));
 drop policy if exists "Managers can update invitations" on public.workspace_invitations;
@@ -208,3 +228,5 @@ create policy "Members can update own notifications" on public.notifications for
 revoke all on public.workspaces, public.workspace_members, public.workspace_invitations, public.workspace_documents, public.brand_profiles, public.scheduled_jobs, public.notifications from anon;
 grant select, insert, update, delete on public.workspaces, public.workspace_members, public.workspace_invitations, public.workspace_documents, public.brand_profiles, public.scheduled_jobs, public.notifications to authenticated;
 grant execute on function public.bootstrap_wave_workspace(text, text), public.accept_wave_invitation(uuid) to authenticated;
+revoke execute on function public.wave_workspace_roster(uuid) from public, anon;
+grant execute on function public.wave_workspace_roster(uuid) to authenticated;

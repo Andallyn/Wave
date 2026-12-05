@@ -235,7 +235,7 @@ test('provides governed end-to-end Finance Operations', () => {
   assert.match(app, /pageHeader\('Finance Operations'/);
   ['approvalCount', 'matchStatus', 'reference', 'submittedBy'].forEach((field) => assert.match(app, new RegExp(field)));
   ['data-finance-filter', 'data-select-invoice', 'data-match-invoice', 'data-approve-invoice', 'data-payment-instruction'].forEach((control) => assert.match(app, new RegExp(control)));
-  assert.match(app, /state\.invoices = state\.invoices\.map/);
+  assert.match(app, /workspace\.invoices = workspace\.invoices\.map/);
   assert.match(app, /Dual approval complete/);
   assert.match(app, /Payment instruction sent to the connected provider/);
   assert.match(app, /Wave prepares and records payment instructions/);
@@ -250,7 +250,7 @@ test('provides an approval-gated Partnership CRM', () => {
   assert.match(app, /pageHeader\('Partnership CRM'/);
   ['contact', 'nextStep', 'fitReasons', 'interactions'].forEach((field) => assert.match(app, new RegExp(field)));
   ['data-lead-filter', 'data-select-lead', 'data-add-lead-note', 'data-create-outreach'].forEach((control) => assert.match(app, new RegExp(control)));
-  assert.match(app, /state\.leads = state\.leads\.map/);
+  assert.match(app, /workspace\.leads = workspace\.leads\.map/);
   assert.match(app, /First external outreach/);
   assert.match(app, /Outreach draft routed to Approval Inbox/);
   assert.match(app, /Relationship note saved/);
@@ -272,7 +272,7 @@ test('provides safe beta onboarding, export, and feedback workflows', () => {
 test('provides a gated Supabase account and cloud workspace foundation', () => {
   ['Account & cloud', 'cloudSignInForm', 'cloudSignUpForm', 'saveCloudNow', 'importLocalCloud', 'cloudSignOut', 'initializeWaveCloud', 'WaveCloud'].forEach((marker) => assert.ok(app.includes(marker), marker));
   assert.match(html, /config\.js\?v=\d+/);
-  assert.match(html, /cloud\.js\?v=2/);
+  assert.match(html, /cloud\.js\?v=\d+/);
   assert.match(app, /service-role key/);
   assert.match(app, /scheduleSave\(state\)/);
 });

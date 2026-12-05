@@ -45,10 +45,15 @@ The URL and anon key are public browser settings. Security comes from the databa
 5. Sign in.
 6. Choose **Import this browser workspace**.
 7. Make one change, reload on another browser, sign in, and confirm it appears.
-8. Complete the guided workspace setup.
-9. In **Settings → Members & roles**, invite a second test email and copy its invitation link.
-10. Sign in with that exact invited email, open the link, and confirm the assigned role limits the available controls.
-11. Create and run a schedule under **Schedules & notifications**, then confirm the new notification opens its destination.
+8. Complete the guided workspace setup while signed in so Wave can create the shared workspace.
+9. In **Settings → Members & roles**, invite a second test email as **Viewer**, then choose **Copy link**. Share the link yourself.
+10. Open the link in a separate browser profile. Confirm Wave opens account settings, then sign in with the invited email. If creating an account, confirm the email and reopen the invitation link if needed.
+11. Confirm the invited account lands in the correct workspace, stays in it after reload, and cannot create a task. Change its role to **Manager** as the owner, reload in the second account, and confirm it can create a task. As the owner, reload and confirm the task appears.
+12. Create and cancel a new invitation, then confirm the cancelled link cannot be used.
+13. Sign out in the second profile and confirm it only shows that browser’s demo workspace.
+14. Create and run a schedule under **Schedules & notifications**, then confirm the new notification opens its destination.
+
+The shared document currently supports writes from Owners and Managers. Reviewer and Viewer accounts have read-only workspace access in the team beta. Apply the latest schema before testing this flow so the browser can read the roster through the membership-checked function.
 
 ## 6. Enable background schedules on Vercel
 
