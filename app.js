@@ -657,10 +657,7 @@ function attachModuleEvents(page) {
   $$('[data-sync-connector]').forEach((button) => button.addEventListener('click', () => { const connector = state.connectors.find((item) => item.id === button.dataset.syncConnector); if (!connector) return; connector.status = 'Healthy'; connector.lastSync = 'just now'; connector.records += Math.ceil(Math.random() * 5); recordActivity('↗', `Synced ${connector.name} connector`, { actor: 'Alex Morgan', module: 'Agent Operations', category: 'Operations', evidence: `${connector.records} records available · connector healthy` }); navigate('Agent Operations'); toast(`${connector.name} sync complete.`); }));
   $$('[data-settings-tab]').forEach((button) => button.addEventListener('click', () => { currentSettingsTab = button.dataset.settingsTab; navigate('Settings'); }));
   $$('[data-setup-target]').forEach((button) => button.addEventListener('click', () => { currentSettingsTab = button.dataset.setupTarget; navigate('Settings'); }));
-  $('#restartOnboarding')?.addEventListener('click', () => {
-    const dialog = $('#betaWelcomeDialog');
-    if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', '');
-  });
+  $('#restartOnboarding')?.addEventListener('click', openOnboarding);
   $('#workspaceForm')?.addEventListener('submit', (event) => {
     event.preventDefault(); if (!requirePermission('workspace.manage', 'change workspace settings')) return;
     const data = new FormData(event.currentTarget); state.workspace.name = String(data.get('name') || '').trim(); state.workspace.type = String(data.get('type') || 'Growth workspace');
@@ -748,7 +745,7 @@ function attachModuleEvents(page) {
   $('#cloudSignOut')?.addEventListener('click', async () => { await window.WaveCloud.signOut(); cloudStatus = window.WaveCloud.status(); navigate('Settings'); toast('Signed out. This browser remains in local beta mode.'); });
   $('#saveCloudNow')?.addEventListener('click', async () => { try { await window.WaveCloud.saveWorkspace(state); cloudStatus = window.WaveCloud.status(); navigate('Settings'); toast('Workspace saved securely to the cloud.'); } catch (error) { toast(error.message); } });
   $('#importLocalCloud')?.addEventListener('click', async () => { if (!window.confirm('Replace your cloud workspace with the data currently stored in this browser?')) return; try { await window.WaveCloud.saveWorkspace(state); cloudStatus = window.WaveCloud.status(); navigate('Settings'); toast('Browser workspace imported to your cloud account.'); } catch (error) { toast(error.message); } });
-  $('#openBetaGuide')?.addEventListener('click', () => { const dialog = $('#betaWelcomeDialog'); if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', ''); });
+  $('#openBetaGuide')?.addEventListener('click', openOnboarding);
   $('#exportWorkspace')?.addEventListener('click', () => {
     const payload = { exportedAt: new Date().toISOString(), version: 1, notice: 'Wave browser beta export. Review before sharing.', workspace: state };
     const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })); link.download = 'wave-workspace-export.json'; link.click(); URL.revokeObjectURL(link.href); toast('Workspace data exported. Store the file securely.');
@@ -815,7 +812,13 @@ function attachModuleEvents(page) {
   }));
   $('#generateContent')?.addEventListener('click', async (event) => {
     const button = event.currentTarget; button.disabled = true; button.textContent = '✦ Generating…';
-    const ideas = [
+    const brand = state.brandProfile;
+    const customBrand = state.onboarding.completed || brand.name !== defaults.brandProfile.name;
+    const ideas = customBrand ? [
+      { title: `Meet ${brand.name}`, channel: 'LinkedIn', campaign: 'Unassigned', copy: `Meet ${brand.name}. [Explain what you offer and who it helps.]\n\n[Add an example and one action readers can take.]` },
+      { title: `What's next for ${brand.name}?`, channel: 'X thread', campaign: 'Unassigned', copy: `Here's what we're working toward at ${brand.name}: ${brand.objectives || '[add your current goal]'}.\n\n[Share one recent step and tell readers how to follow along.]` },
+      { title: `A quick guide from ${brand.name}`, channel: 'LinkedIn', campaign: 'Unassigned', copy: `For ${brand.audience || '[your audience]'}: [name a common problem].\n\n[Show a useful first step, give an example, and invite a question.]` }
+    ] : [
       { title: 'Builder spotlight: shipping on Nova', channel: 'LinkedIn', campaign: 'Ecosystem', copy: 'Meet the builders turning open infrastructure into useful products for real communities.' },
       { title: 'Three lessons from the latest testnet milestone', channel: 'X thread', campaign: 'Mainnet launch', copy: 'What the latest testnet taught us about resilience, developer experience, and the path to mainnet.' },
       { title: 'Community questions, answered', channel: 'LinkedIn', campaign: 'Education', copy: 'A concise guide to the questions builders and community members asked most often this week.' }
@@ -824,7 +827,7 @@ function attachModuleEvents(page) {
     try {
       const token = window.WaveCloud?.accessToken?.();
       if (!cloudStatus.authenticated || !token) throw new Error('AI gateway requires a connected cloud account.');
-      const response = await fetch('/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ task: 'content_draft', brand: state.brandProfile, brief: { goal: 'Mainnet awareness', audience: state.brandProfile.audience, channel: 'LinkedIn or X thread' } }) });
+      const response = await fetch('/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ task: 'content_draft', brand: state.brandProfile, brief: { goal: state.brandProfile.objectives || 'Introduce the brand to its audience', audience: state.brandProfile.audience, channel: 'LinkedIn or X thread' } }) });
       const payload = await response.json(); if (!response.ok) throw new Error(payload.error || 'AI generation failed.');
       draft = payload.draft; source = `OpenAI · ${payload.model}`;
     } catch (error) {
@@ -896,6 +899,7 @@ function closeTaskDialog() {
 
 function attachHomeEvents() {
   renderTasks(); renderAgents(); renderActivity(); updateApprovalBadge();
+  $('#setupFromHome')?.addEventListener('click', openOnboarding);
   $('#taskFilters')?.addEventListener('click', (event) => { if (!event.target.dataset.filter) return; currentFilter = event.target.dataset.filter; $$('#taskFilters button').forEach((button) => button.classList.toggle('active', button === event.target)); renderTasks(); });
   $$('[data-open-task]').forEach((button) => button.addEventListener('click', openTaskDialog));
   $$('[data-page-link]').forEach((button) => button.addEventListener('click', () => navigate(button.dataset.pageLink)));
@@ -979,45 +983,92 @@ document.addEventListener('click', (event) => {
 });
 
 const betaWelcomeDialog = $('#betaWelcomeDialog');
-$('#betaWelcomeForm')?.addEventListener('submit', async (event) => {
+const betaWelcomeForm = $('#betaWelcomeForm');
+const onboardingKey = 'wave-beta-onboarding-v1';
+
+function rememberOnboardingChoice() {
+  try { window.localStorage.setItem(onboardingKey, 'accepted'); } catch (error) { console.warn(error); }
+}
+
+function openOnboarding() {
+  if (betaWelcomeDialog.open || !requirePermission('workspace.manage', 'change workspace setup')) return;
+  const fields = betaWelcomeForm.elements;
+  const hasBrandDetails = state.onboarding.completed || state.brandProfile.name !== defaults.brandProfile.name;
+  fields.workspaceName.readOnly = Boolean(window.WaveCloud?.workspaceId());
+  fields.workspaceName.value = state.workspace.name === defaults.workspace.name && !state.onboarding.completed ? '' : state.workspace.name;
+  if (fields.workspaceName.readOnly) fields.workspaceName.value = state.workspace.name;
+  fields.workspaceName.setCustomValidity('');
+  fields.audience.value = hasBrandDetails ? (state.brandProfile.audience || '') : '';
+  fields.objectives.value = hasBrandDetails ? (state.brandProfile.objectives || '') : '';
+  if (typeof betaWelcomeDialog.showModal === 'function') betaWelcomeDialog.showModal();
+  else betaWelcomeDialog.setAttribute('open', '');
+}
+
+function closeOnboarding() {
+  rememberOnboardingChoice();
+  if (typeof betaWelcomeDialog.close === 'function') betaWelcomeDialog.close();
+  else betaWelcomeDialog.removeAttribute('open');
+}
+
+function renderWorkspaceButton() {
+  const button = $('#workspaceButton');
+  button.querySelector('.workspace-icon').textContent = state.workspace.name.slice(0, 1).toUpperCase();
+  button.querySelector('strong').textContent = state.workspace.name;
+  button.querySelector('small').textContent = state.workspace.type;
+}
+
+betaWelcomeForm.elements.workspaceName.addEventListener('input', (event) => event.target.setCustomValidity(''));
+betaWelcomeForm.addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (!requirePermission('workspace.manage', 'change workspace setup')) return;
+  const submitButton = betaWelcomeForm.querySelector('button[type="submit"]');
+  if (submitButton.disabled) return;
   const data = new FormData(event.currentTarget);
-  state.workspace.name = String(data.get('workspaceName') || state.workspace.name).trim();
-  state.brandProfile.name = String(data.get('brandName') || state.brandProfile.name).trim();
-  state.brandProfile.audience = String(data.get('audience') || state.brandProfile.audience).trim();
-  state.brandProfile.voice = String(data.get('voice') || state.brandProfile.voice).trim();
-  state.brandProfile.objectives = String(data.get('objectives') || state.brandProfile.objectives).trim();
-  const member = currentMember(); if (member) member.role = String(data.get('ownerRole') || member.role);
-  state.onboarding.completed = true; state.onboarding.completedSteps = ['workspace', 'brand'];
-  if (data.get('dailyBriefing') === 'on') {
-    const existing = state.schedules.find((item) => item.workflow === 'Daily briefing');
-    if (!existing) state.schedules.unshift({ id: Date.now(), name: 'Weekday daily briefing', workflow: 'Daily briefing', cadence: 'Weekdays at 09:00', nextRun: 'Tomorrow, 09:00', status: 'Active', notify: true, lastRun: 'Not run yet' });
-    state.onboarding.completedSteps.push('schedule');
+  const name = window.WaveCloud?.workspaceId() ? state.workspace.name : String(data.get('workspaceName') || '').trim();
+  if (!name) {
+    const field = betaWelcomeForm.elements.workspaceName;
+    field.setCustomValidity('Enter a brand or workspace name.');
+    field.reportValidity();
+    return;
   }
-  recordActivity('W', `Completed workspace setup for ${state.workspace.name}`, { actor: member?.name || 'Workspace owner', module: 'Settings', category: 'Operations', evidence: `${state.brandProfile.name} · ${state.brandProfile.objectives}` });
-  persist();
+  submitButton.disabled = true;
+  const previousWorkspaceName = state.workspace.name;
+  state.workspace.name = name;
+  const usesExampleBrand = !state.onboarding.completed && state.brandProfile.name === defaults.brandProfile.name;
+  if (usesExampleBrand) {
+    for (const field of ['website', 'voice', 'promise', 'avoid', 'terms']) {
+      if (state.brandProfile[field] === defaults.brandProfile[field]) state.brandProfile[field] = '';
+    }
+  }
+  if (usesExampleBrand || state.brandProfile.name === previousWorkspaceName) state.brandProfile.name = name;
+  state.brandProfile.audience = String(data.get('audience') || '').trim();
+  state.brandProfile.objectives = String(data.get('objectives') || '').trim();
+  state.onboarding.completed = true;
+  state.onboarding.completedSteps = [...new Set([...state.onboarding.completedSteps, 'workspace', 'brand'])];
+  recordActivity('W', `Saved workspace setup for ${name}`, { actor: currentMember()?.name || 'Workspace owner', module: 'Settings' });
+
+  let setupMessage = 'Setup saved. Try generating a draft in Content Studio.';
   if (cloudStatus.authenticated && window.WaveCloud?.bootstrapWorkspace && !window.WaveCloud.workspaceId()) {
     try { const workspaceId = await window.WaveCloud.bootstrapWorkspace(state.workspace.name, state.workspace.type); state.workspace.id = workspaceId; await window.WaveCloud.saveWorkspace(state); }
-    catch (error) { captureDiagnostic('Cloud setup error', error.message, 'Workspace remains available locally'); toast('Workspace saved locally; cloud setup still needs attention.'); }
+    catch (error) {
+      captureDiagnostic('Cloud setup error', error.message, 'Workspace remains available locally');
+      setupMessage = 'Setup saved in this browser. Check Settings → Account & cloud to finish cloud setup.';
+    }
   }
-  try { window.localStorage.setItem('wave-beta-onboarding-v1', 'accepted'); } catch (error) { console.warn(error); }
-  if (typeof betaWelcomeDialog.close === 'function') betaWelcomeDialog.close(); else betaWelcomeDialog.removeAttribute('open');
-  const button = $('#workspaceButton'); if (button) button.querySelector('strong').textContent = state.workspace.name;
-  toast('Workspace created. Invite your team from Settings.');
+  renderWorkspaceButton();
+  closeOnboarding();
+  submitButton.disabled = false;
+  navigate('Content Studio');
+  $('#pageTitle').setAttribute('tabindex', '-1');
+  $('#pageTitle').focus();
+  toast(setupMessage);
 });
-document.querySelectorAll('[data-close-beta-guide]').forEach((button) => button.addEventListener('click', () => {
-  if (typeof betaWelcomeDialog.close === 'function') betaWelcomeDialog.close(); else betaWelcomeDialog.removeAttribute('open');
-}));
+$$('[data-close-beta-guide]').forEach((button) => button.addEventListener('click', closeOnboarding));
+betaWelcomeDialog.addEventListener('cancel', rememberOnboardingChoice);
 attachHomeEvents();
-const workspaceButton = $('#workspaceButton');
-if (workspaceButton) workspaceButton.innerHTML = `<span class="workspace-icon">${escapeHtml(state.workspace.name.slice(0, 1).toUpperCase())}</span><span><strong>${escapeHtml(state.workspace.name)}</strong><small>${escapeHtml(state.workspace.type)}</small></span><span class="chevron">⌄</span>`;
+renderWorkspaceButton();
 renderNotifications();
 processDueSchedules();
-try {
-  if (!window.localStorage.getItem('wave-beta-onboarding-v1')) setTimeout(() => {
-    if (typeof betaWelcomeDialog.showModal === 'function') betaWelcomeDialog.showModal(); else betaWelcomeDialog.setAttribute('open', '');
-  }, 250);
-} catch (error) { console.warn(error); }
 window.addEventListener('error', (event) => {
   const source = event.filename ? event.filename.split('/').pop() : 'browser';
   captureDiagnostic('Runtime error', event.message || 'Unknown browser error', `${source}:${event.lineno || 0}:${event.colno || 0}`);
@@ -1046,6 +1097,12 @@ async function initializeWaveCloud() {
     cloudStatus = { mode: 'local', configured: true, authenticated: false, email: '', message: error.message || 'Cloud connection unavailable. Local mode remains active.' };
   }
 }
-initializeWaveCloud();
+initializeWaveCloud().then(() => {
+  if (currentPage !== 'Command Center' || state.onboarding.completed || cloudStatus.authenticated) return;
+  if (new URLSearchParams(window.location.search).has('invite')) return;
+  try {
+    if (!stored && !window.localStorage.getItem(onboardingKey)) openOnboarding();
+  } catch (error) { console.warn(error); }
+});
 window.WAVE_READY = true;
 document.documentElement.classList.add('wave-ready');
