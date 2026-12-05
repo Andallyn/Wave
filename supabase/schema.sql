@@ -110,6 +110,43 @@ create table if not exists public.notifications (
 create index if not exists notifications_user_created_idx on public.notifications(user_id, created_at desc);
 create index if not exists notifications_unread_idx on public.notifications(user_id, created_at desc) where read_at is null;
 
+-- Compute recurring reminder times in UTC for both browser edits and cron runs.
+create or replace function public.wave_next_reminder(cadence text, after_time timestamptz)
+returns timestamptz language plpgsql immutable set search_path = '' as $$
+declare
+  utc_time timestamp := after_time at time zone 'UTC';
+  clock_parts text[] := regexp_match(cadence, 'at ([01][0-9]|2[0-3]):([0-5][0-9])$', 'i');
+  candidate timestamp;
+begin
+  candidate := utc_time::date + make_time(coalesce(clock_parts[1]::int, 9), coalesce(clock_parts[2]::int, 0), 0);
+  if candidate <= utc_time then candidate := candidate + interval '1 day'; end if;
+  while (cadence ilike 'Weekdays%' and extract(isodow from candidate) > 5)
+     or (cadence ilike 'Mondays%' and extract(isodow from candidate) <> 1)
+     or (cadence ilike 'Fridays%' and extract(isodow from candidate) <> 5)
+  loop
+    candidate := candidate + interval '1 day';
+  end loop;
+  return candidate at time zone 'UTC';
+end;
+$$;
+
+create or replace function public.wave_set_reminder_time()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if not new.enabled then return new; end if;
+  if tg_op = 'INSERT' then
+    new.next_run_at := public.wave_next_reminder(new.cadence, statement_timestamp());
+  elsif not old.enabled or new.cadence is distinct from old.cadence then
+    new.next_run_at := public.wave_next_reminder(new.cadence, statement_timestamp());
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists wave_set_reminder_time on public.scheduled_jobs;
+create trigger wave_set_reminder_time before insert or update of cadence, enabled
+on public.scheduled_jobs for each row execute function public.wave_set_reminder_time();
+
 create or replace function public.is_workspace_member(target_workspace_id uuid)
 returns boolean language sql stable security definer set search_path = '' as $$
   select exists (
@@ -126,6 +163,68 @@ returns boolean language sql stable security definer set search_path = '' as $$
       and user_id = (select auth.uid())
       and role = any(allowed_roles)
   );
+$$;
+
+create or replace function public.wave_deliver_reminder(job public.scheduled_jobs)
+returns integer language plpgsql set search_path = '' as $$
+declare delivered integer;
+begin
+  if not job.notify_members then return 0; end if;
+  insert into public.notifications(workspace_id, user_id, title, detail, destination)
+  select job.workspace_id, member.user_id, left(job.workflow || ' reminder', 160), job.name,
+    case job.workflow
+      when 'Daily briefing' then 'Briefing'
+      when 'Campaign report' then 'Analytics'
+      when 'Community digest' then 'Community'
+      when 'Partnership follow-up' then 'Partnerships'
+      else 'Command Center'
+    end
+  from public.workspace_members member where member.workspace_id = job.workspace_id;
+  get diagnostics delivered = row_count;
+  return delivered;
+end;
+$$;
+
+create or replace function public.wave_run_due_reminders()
+returns jsonb language plpgsql set search_path = '' as $$
+declare
+  job public.scheduled_jobs;
+  run_at timestamptz := statement_timestamp();
+  jobs_run integer := 0;
+  notifications_created integer := 0;
+begin
+  for job in
+    select * from public.scheduled_jobs
+    where enabled and next_run_at <= run_at
+    order by next_run_at, id limit 100
+    for update skip locked
+  loop
+    notifications_created := notifications_created + public.wave_deliver_reminder(job);
+    update public.scheduled_jobs
+      set last_run_at = run_at, next_run_at = public.wave_next_reminder(job.cadence, run_at)
+      where id = job.id;
+    jobs_run := jobs_run + 1;
+  end loop;
+  return jsonb_build_object('jobsRun', jobs_run, 'notificationsCreated', notifications_created, 'completedAt', run_at);
+end;
+$$;
+
+create or replace function public.wave_send_reminder_now(target_job_id uuid)
+returns integer language plpgsql security definer set search_path = '' as $$
+declare job public.scheduled_jobs;
+begin
+  select * into job from public.scheduled_jobs
+  where id = target_job_id and enabled
+    and public.has_workspace_role(workspace_id, array['Owner','Manager'])
+  for update;
+  if not found then raise exception 'Reminder is unavailable for this account'; end if;
+  if not job.notify_members then return 0; end if;
+  if job.last_run_at > statement_timestamp() - interval '1 minute' then
+    raise exception 'This reminder was sent less than a minute ago';
+  end if;
+  update public.scheduled_jobs set last_run_at = statement_timestamp() where id = job.id;
+  return public.wave_deliver_reminder(job);
+end;
 $$;
 
 create or replace function public.bootstrap_wave_workspace(workspace_name text, workspace_kind text default 'Growth workspace')
@@ -218,7 +317,10 @@ create policy "Managers can write brand profiles" on public.brand_profiles for a
 drop policy if exists "Members can read schedules" on public.scheduled_jobs;
 create policy "Members can read schedules" on public.scheduled_jobs for select to authenticated using ((select public.is_workspace_member(workspace_id)));
 drop policy if exists "Managers can manage schedules" on public.scheduled_jobs;
-create policy "Managers can manage schedules" on public.scheduled_jobs for all to authenticated using ((select public.has_workspace_role(workspace_id, array['Owner','Manager']))) with check (created_by = (select auth.uid()) and (select public.has_workspace_role(workspace_id, array['Owner','Manager'])));
+drop policy if exists "Managers can create schedules" on public.scheduled_jobs;
+create policy "Managers can create schedules" on public.scheduled_jobs for insert to authenticated with check (created_by = (select auth.uid()) and (select public.has_workspace_role(workspace_id, array['Owner','Manager'])));
+drop policy if exists "Managers can update schedules" on public.scheduled_jobs;
+create policy "Managers can update schedules" on public.scheduled_jobs for update to authenticated using ((select public.has_workspace_role(workspace_id, array['Owner','Manager']))) with check ((select public.has_workspace_role(workspace_id, array['Owner','Manager'])));
 
 drop policy if exists "Members can read own notifications" on public.notifications;
 create policy "Members can read own notifications" on public.notifications for select to authenticated using (user_id = (select auth.uid()) and (select public.is_workspace_member(workspace_id)));
@@ -227,6 +329,16 @@ create policy "Members can update own notifications" on public.notifications for
 
 revoke all on public.workspaces, public.workspace_members, public.workspace_invitations, public.workspace_documents, public.brand_profiles, public.scheduled_jobs, public.notifications from anon;
 grant select, insert, update, delete on public.workspaces, public.workspace_members, public.workspace_invitations, public.workspace_documents, public.brand_profiles, public.scheduled_jobs, public.notifications to authenticated;
+revoke update on public.scheduled_jobs from authenticated;
+grant update (name, workflow, cadence, enabled, notify_members) on public.scheduled_jobs to authenticated;
 grant execute on function public.bootstrap_wave_workspace(text, text), public.accept_wave_invitation(uuid) to authenticated;
 revoke execute on function public.wave_workspace_roster(uuid) from public, anon;
 grant execute on function public.wave_workspace_roster(uuid) to authenticated;
+revoke execute on function public.wave_deliver_reminder(public.scheduled_jobs), public.wave_run_due_reminders(), public.wave_send_reminder_now(uuid) from public, anon, authenticated;
+grant execute on function public.wave_deliver_reminder(public.scheduled_jobs), public.wave_run_due_reminders() to service_role;
+grant execute on function public.wave_send_reminder_now(uuid) to authenticated;
+revoke execute on function public.wave_next_reminder(text, timestamptz) from public, anon;
+grant execute on function public.wave_next_reminder(text, timestamptz) to authenticated, service_role;
+grant select, update on public.scheduled_jobs to service_role;
+grant select on public.workspace_members to service_role;
+grant insert on public.notifications to service_role;

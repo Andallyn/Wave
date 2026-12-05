@@ -51,7 +51,7 @@ The URL and anon key are public browser settings. Security comes from the databa
 11. Confirm the invited account lands in the correct workspace, stays in it after reload, and cannot create a task. Change its role to **Manager** as the owner, reload in the second account, and confirm it can create a task. As the owner, reload and confirm the task appears.
 12. Create and cancel a new invitation, then confirm the cancelled link cannot be used.
 13. Sign out in the second profile and confirm it only shows that browser’s demo workspace.
-14. Create and run a schedule under **Schedules & notifications**, then confirm the new notification opens its destination.
+14. Under **Schedules & notifications**, create a schedule and select **Send now**. Reload in the second account, open the notification bell, and confirm the reminder opens the right page. Pause the schedule and confirm **Send now** is disabled until you activate it again.
 
 The shared document currently supports writes from Owners and Managers. Reviewer and Viewer accounts have read-only workspace access in the team beta. Apply the latest schema before testing this flow so the browser can read the roster through the membership-checked function.
 
@@ -62,7 +62,9 @@ Add these server-only environment variables to the Vercel project and redeploy:
 - `SUPABASE_SERVICE_ROLE_KEY` — copy the service-role key from Supabase; never place it in `config.js` or browser code.
 - `CRON_SECRET` — create a long random secret. Vercel supplies it to the protected scheduler request.
 
-The existing `SUPABASE_URL` is also required. The default schedule in `vercel.json` checks for due jobs once a day during the 09:00 UTC hour. This works on Vercel Hobby, where individual job times are not guaranteed. The scheduler handles at most 100 due jobs per check and can send private in-app notifications. It currently records the check and sends reminders; it does not generate briefing or report content. A plan supporting more frequent cron jobs can use a shorter interval.
+The existing `SUPABASE_URL` is also required. Apply the latest schema before deploying this update because Vercel calls the new `wave_run_due_reminders` database function. The default schedule in `vercel.json` checks for due reminders once a day during the 09:00 UTC hour. Reminder times shown in Wave are UTC and indicate when a reminder becomes eligible. A reminder that becomes eligible after the daily check is picked up on a later check.
+
+The scheduler processes up to 100 due reminders per check. It delivers in-app notifications and advances the reminder times in the same database transaction, so a retry does not send the same scheduled reminder twice. After downtime, it sends one reminder per overdue schedule and advances to the next occurrence. **Send now** sends an immediate in-app reminder without moving the next planned time. Briefings and reports still open their corresponding pages for review.
 
 ## Rollback
 
