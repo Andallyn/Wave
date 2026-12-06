@@ -129,6 +129,8 @@ textarea:focus{border-color:#39ae7d;box-shadow:0 0 0 3px #e1f6ed}
 .example-banner p{margin:4px 0 0;color:#53645a}
 .invite-notice{margin-bottom:16px}
 .invite-notice button{margin-top:10px}
+.finance-demo-notice{margin-bottom:14px}
+.invoice-detail dd small{display:block;margin-top:3px;color:#53645a}
 @media(max-width:500px){
   .example-banner{align-items:flex-start;flex-direction:column}
   .onboarding-intro,.onboarding-dialog .onboarding-body{padding:24px}

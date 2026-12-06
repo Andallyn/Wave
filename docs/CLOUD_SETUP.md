@@ -70,6 +70,12 @@ The scheduler processes up to 100 due reminders per check. It delivers in-app no
 
 Clear the two values in `config.js` to return Wave to local beta mode. The dashboard continues working even if Supabase is unavailable.
 
+## Verify finance approvals
+
+Apply the latest `supabase/schema.sql` before releasing the finance update. The new finance review ledger is separate from the shared document. It counts distinct signed-in Owners or Managers and binds each approval to the invoice details. Older click counts do not carry over. Existing records marked paid remain visible as historical records.
+
+In a test workspace, match an invoice to its evidence and approve it as one Owner or Manager. Confirm that account cannot add a second approval and that the invoice stays pending. Reload in a second Owner or Manager account, approve the invoice, and confirm it becomes ready to pay. A Viewer or Reviewer cannot approve. **Record external payment** is for recording a payment already made elsewhere.
+
 ## Current scope
 
 This foundation stores one shared workspace document alongside normalized membership, invitation, brand, schedule, and notification records. Existing single-user `workspace_states` rows remain available as a compatibility fallback until a user completes shared workspace setup.
