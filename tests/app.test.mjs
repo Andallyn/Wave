@@ -86,7 +86,7 @@ test('provides an evidence-based unified Approval Inbox', () => {
   assert.match(app, /data-reject-approval/);
   assert.match(app, /approval\.decision/);
   assert.match(app, /approval\.decidedAt/);
-  assert.match(app, /invoice\.status = 'Awaiting second approval'/);
+  assert.match(app, /data-review-finance/);
 });
 
 test('provides connected Campaign Workspaces', () => {
@@ -237,8 +237,10 @@ test('provides governed end-to-end Finance Operations', () => {
   ['data-finance-filter', 'data-select-invoice', 'data-match-invoice', 'data-approve-invoice', 'data-payment-instruction'].forEach((control) => assert.match(app, new RegExp(control)));
   assert.match(app, /workspace\.invoices = workspace\.invoices\.map/);
   assert.match(app, /Dual approval complete/);
-  assert.match(app, /Payment instruction sent to the connected provider/);
-  assert.match(app, /Wave prepares and records payment instructions/);
+  assert.match(app, /Record external payment/);
+  assert.match(app, /Wave records payments made outside the app/);
+  assert.match(schema, /wave_review_invoice/);
+  assert.match(schema, /actor = any\(review\.reviewer_ids\)/);
   assert.match(app, /Invoice added as a draft/);
   assert.match(app, />Select<\/button>/);
   assert.match(app, /finance-row-actions/);

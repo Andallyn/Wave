@@ -97,12 +97,13 @@
     if (membership?.workspace_id) {
       const { data, error } = await client.from('workspace_documents').select('payload, updated_at').eq('workspace_id', membership.workspace_id).maybeSingle();
       if (error) throw new Error(error.message);
-      const [team, schedules, notifications] = await Promise.all([loadTeam(), loadSchedules(), loadNotifications()]);
+      const [team, schedules, notifications, financeReviews] = await Promise.all([loadTeam(), loadSchedules(), loadNotifications(), loadFinanceReviews()]);
       return {
         ...data?.payload, ...team,
         workspace: { id: membership.workspace_id, name: membership.workspaces.name, type: membership.workspaces.workspace_type, currentMemberId: session.user.id },
         schedules,
-        notifications
+        notifications,
+        financeReviews
       };
     }
     const { data, error } = await client.from('workspace_states').select('payload, updated_at').eq('user_id', session.user.id).maybeSingle();
@@ -117,7 +118,11 @@
       if (!['Owner', 'Manager'].includes(currentRole)) throw new Error('This workspace is read-only for your role.');
       if (workspace.workspace.id !== membership.workspace_id) throw new Error('Open the shared workspace before saving to it.');
       const payload = { ...workspace };
-      for (const field of ['workspace', 'members', 'invitations', 'notifications', 'schedules']) delete payload[field];
+      for (const field of ['workspace', 'members', 'invitations', 'notifications', 'schedules', 'financeReviews']) delete payload[field];
+      payload.invoices = workspace.invoices.map(({ demoReview, reviewerIds, approvalCount, ...invoice }) => ({
+        ...invoice,
+        status: demoReview ? (invoice.matchStatus === 'Matched' ? 'Needs approval' : 'Draft') : invoice.status
+      }));
       const { error } = await client.from('workspace_documents').upsert({ workspace_id: membership.workspace_id, payload, updated_by: session.user.id, updated_at: new Date().toISOString() }, { onConflict: 'workspace_id' });
       if (error) throw new Error(error.message);
       await client.from('brand_profiles').upsert({ workspace_id: membership.workspace_id, profile: workspace.brandProfile || {}, updated_by: session.user.id, updated_at: new Date().toISOString() }, { onConflict: 'workspace_id' });
@@ -278,6 +283,23 @@
     return snapshot();
   }
 
+  async function loadFinanceReviews() {
+    const { data, error } = await client.from('finance_reviews').select('invoice_id,evidence,reviewer_ids,paid_at').eq('workspace_id', currentWorkspaceId);
+    if (error?.code === 'PGRST205' || error?.code === '42P01') return null;
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async function reviewInvoice(id, evidence, recordPayment) {
+    requireClient(); requireSession();
+    const { data, error } = await client.rpc('wave_review_invoice', {
+      target_workspace: currentWorkspaceId, target_invoice: id,
+      expected_evidence: evidence, record_payment: recordPayment
+    });
+    if (error) throw new Error(error.code === 'PGRST202' ? 'Finance approvals are waiting for the database update.' : error.message);
+    return Array.isArray(data) ? data[0] : data;
+  }
+
   function scheduleSave(workspace) {
     if (!current.authenticated) return;
     if (currentWorkspaceId && (!['Owner', 'Manager'].includes(currentRole) || workspace.workspace.id !== currentWorkspaceId)) return;
@@ -286,5 +308,5 @@
     saveTimer = window.setTimeout(() => saveWorkspace(copy).catch((error) => console.warn('Wave cloud autosave failed.', error)), 900);
   }
 
-  window.WaveCloud = { init, signIn, signUp, signOut, loadWorkspace, saveWorkspace, bootstrapWorkspace, createInvitation, acceptInvitation, cancelInvitation, changeMemberRole, updateWorkspace, createSchedule, setScheduleEnabled, sendReminderNow, loadSchedules, loadNotifications, markNotificationsRead, scheduleSave, status: snapshot, workspaceId: () => currentWorkspaceId, workspaceRole: () => currentRole, accessToken: () => session?.access_token || '' };
+  window.WaveCloud = { init, signIn, signUp, signOut, loadWorkspace, saveWorkspace, bootstrapWorkspace, createInvitation, acceptInvitation, cancelInvitation, changeMemberRole, updateWorkspace, createSchedule, setScheduleEnabled, sendReminderNow, loadSchedules, loadNotifications, markNotificationsRead, reviewInvoice, scheduleSave, status: snapshot, workspaceId: () => currentWorkspaceId, workspaceRole: () => currentRole, accessToken: () => session?.access_token || '' };
 })();
