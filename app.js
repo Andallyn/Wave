@@ -243,6 +243,8 @@ let currentGoalFilter = 'All';
 let currentBriefingFilter = 'All';
 let currentCalendarFilter = 'All';
 let currentCalendarView = 'Week';
+let calendarWeekDate = '';
+let calendarEditReference = '';
 let currentAutomationFilter = 'All';
 let currentCustomerFilter = 'All';
 let currentCustomerId = null;
@@ -380,11 +382,25 @@ const views = {
       <section class="automation-list module-card"><div class="automation-head"><span>Rule</span><span>Trigger → Action</span><span>Governance</span><span>Runs</span><span>Controls</span></div>${visible.map((rule) => `<article class="automation-row"><span><span class="automation-icon">${rule.module.slice(0, 1)}</span><span><b>${escapeHtml(rule.name)}</b><small>${escapeHtml(rule.module)} · Last run ${escapeHtml(rule.lastRun)}</small></span></span><span><b>${escapeHtml(rule.trigger)}</b><small>→ ${escapeHtml(rule.action)}</small></span><span><em class="status-pill ${rule.requiresApproval ? 'needs' : 'scheduled'}">${rule.requiresApproval ? 'Approval required' : 'Within boundary'}</em></span><strong>${rule.runs}</strong><span class="automation-actions"><button class="secondary-btn compact" data-run-automation="${rule.id}" ${rule.status === 'Active' ? '' : 'disabled'}>Run now</button><button class="text-btn" data-toggle-automation="${rule.id}">${rule.status === 'Active' ? 'Pause' : 'Activate'}</button></span></article>`).join('') || emptyState('↻', 'No automation rules', 'Create a governed rule or change the current filter.')}</section>`;
   },
   Calendar() {
-    const all = calendarItems(); const items = currentCalendarFilter === 'All' ? all : all.filter((item) => item.type === currentCalendarFilter); const days = ['Today', 'Tomorrow', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-    const content = currentCalendarView === 'Week' ? `<section class="calendar-week">${days.map((day) => { const dayItems = items.filter((item) => item.day === day); return `<article class="calendar-day"><header><b>${day}</b><span>${dayItems.length}</span></header><div>${dayItems.map(calendarItemMarkup).join('') || '<small class="calendar-empty">No scheduled work</small>'}</div></article>`; }).join('')}</section>` : `<section class="module-card calendar-agenda">${items.map(calendarItemMarkup).join('') || emptyState('□', 'Nothing scheduled', 'Change the filter to see other operational dates.')}</section>`;
+    const all = calendarItems();
+    const items = currentCalendarFilter === 'All' ? all : all.filter((item) => item.type === currentCalendarFilter);
+    const today = localDateKey();
+    const week = calendarWeek(calendarWeekDate || today);
+    const undated = items.filter((item) => !item.day);
+    const content = currentCalendarView === 'Week'
+      ? `<div class="calendar-week-nav"><b>${escapeHtml(formatCalendarDay(week[0]))} – ${escapeHtml(formatCalendarDay(week[6], true))}</b><div>
+          <button class="secondary-btn" data-calendar-week="previous" aria-label="Previous week">←</button>
+          <button class="secondary-btn" data-calendar-week="today">Today</button>
+          <button class="secondary-btn" data-calendar-week="next" aria-label="Next week">→</button>
+        </div></div><section class="calendar-week" aria-label="Calendar week">${week.map((day) => {
+          const dayItems = items.filter((item) => item.day === day);
+          return `<article class="calendar-day" data-calendar-date="${day}"><header><b>${escapeHtml(formatCalendarDay(day))}</b><span>${day === today ? 'Today' : dayItems.length}</span></header><div>${dayItems.map(calendarItemMarkup).join('') || '<small class="calendar-empty">No scheduled work</small>'}</div></article>`;
+        }).join('')}</section>`
+      : `<section class="module-card calendar-agenda">${items.filter((item) => item.day).map(calendarItemMarkup).join('') || emptyState('□', 'Nothing scheduled', 'Schedule an item or try another filter.')}</section>`;
     return `${pageHeader('Operations Calendar', 'Coordinate publishing, tasks, campaigns, and events from one schedule.', '<button class="primary-btn" data-schedule-content>＋ Schedule content</button>')}
       ${summaryCards([{ icon: '✦', value: all.filter((item) => item.type === 'Content').length, label: 'Content items' }, { icon: '✓', value: all.filter((item) => item.type === 'Task').length, label: 'Task deadlines', color: 'blue' }, { icon: '◎', value: all.filter((item) => item.type === 'Campaign').length, label: 'Campaign milestones', color: 'purple' }, { icon: '□', value: all.filter((item) => item.type === 'Event').length, label: 'Events', color: 'amber' }])}
-      <section class="calendar-toolbar module-card"><div class="segmented">${['All', 'Content', 'Task', 'Campaign', 'Event'].map((filter) => `<button class="${currentCalendarFilter === filter ? 'active' : ''}" data-calendar-filter="${filter}">${filter}</button>`).join('')}</div><div class="segmented"><button class="${currentCalendarView === 'Week' ? 'active' : ''}" data-calendar-view="Week">Week</button><button class="${currentCalendarView === 'Agenda' ? 'active' : ''}" data-calendar-view="Agenda">Agenda</button></div></section>${content}`;
+      <section class="calendar-toolbar module-card"><div class="segmented">${['All', 'Content', 'Task', 'Campaign', 'Event'].map((filter) => `<button class="${currentCalendarFilter === filter ? 'active' : ''}" data-calendar-filter="${filter}">${filter}</button>`).join('')}</div><div class="segmented"><button class="${currentCalendarView === 'Week' ? 'active' : ''}" data-calendar-view="Week">Week</button><button class="${currentCalendarView === 'Agenda' ? 'active' : ''}" data-calendar-view="Agenda">Agenda</button></div></section>${content}
+      ${undated.length ? `<details class="module-card calendar-undated"><summary>Needs a date · ${undated.length}</summary><p>These items have no exact calendar date. Choose a date to place one on the calendar.</p>${undated.map(calendarItemMarkup).join('')}</details>` : ''}`;
   },
   Briefing() {
     const items = briefingItems().filter((item) => currentBriefingFilter === 'All' || item.type === currentBriefingFilter); const allItems = briefingItems(); const urgent = allItems.filter((item) => item.priority === 'High').length;
@@ -578,26 +594,116 @@ function processDueSchedules() {
 
 
 
+function localDateKey(date = new Date()) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+}
+
+function calendarDayKey(value) {
+  const text = String(value ?? '').trim();
+  const iso = text.match(/^(\d{4}-\d{2}-\d{2})(?:[T ,]+(?:[01]\d|2[0-3]):[0-5]\d)?$/);
+  const legacy = text.match(/^([A-Za-z]{3}) (\d{1,2}),? (\d{4})(?:[ ,]+(?:[01]\d|2[0-3]):[0-5]\d)?$/);
+  const month = legacy ? 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ').indexOf(legacy[1].toLowerCase()) + 1 : 0;
+  const day = iso?.[1] || (month ? `${legacy[3]}-${String(month).padStart(2, '0')}-${legacy[2].padStart(2, '0')}` : '');
+  if (!day) return '';
+  const date = new Date(day + 'T12:00:00');
+  return Number.isFinite(date.getTime()) && localDateKey(date) === day ? day : '';
+}
+
+function shiftCalendarDay(day, amount) {
+  const date = new Date(day + 'T12:00:00');
+  date.setDate(date.getDate() + amount);
+  return localDateKey(date);
+}
+
+function calendarWeek(day) {
+  const weekday = new Date(day + 'T12:00:00').getDay();
+  const monday = shiftCalendarDay(day, -((weekday + 6) % 7));
+  return Array.from({ length: 7 }, (_, index) => shiftCalendarDay(monday, index));
+}
+
+function formatCalendarDay(day, withYear = false) {
+  return new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: withYear ? 'numeric' : undefined }).format(new Date(day + 'T12:00:00'));
+}
+
+function calendarTime(value) {
+  return String(value ?? '').match(/(?:[T ,])((?:[01]\d|2[0-3]):[0-5]\d)$/)?.[1] || '';
+}
+
 function calendarItems() {
-  const items = []; const days = ['Today', 'Tomorrow', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']; let position = 0;
-  state.content.filter((item) => item.date !== 'Unscheduled').forEach((item) => items.push({ id: `Content:${item.id}`, type: 'Content', title: item.title, date: item.date, meta: `${item.channel} · ${item.status}`, page: 'Content Studio', day: days[position++ % days.length] }));
-  state.tasks.slice(0, 6).forEach((item) => items.push({ id: `Task:${item.id}`, type: 'Task', title: item.title, date: item.meta.split('·').pop().trim(), meta: item.type + ' · ' + item.owner, page: 'Tasks', day: days[position++ % days.length] }));
-  state.campaigns.forEach((item) => items.push({ id: `Campaign:${item.id}`, type: 'Campaign', title: item.name, date: item.deadline, meta: `${item.status} · ${item.owner}`, page: 'Campaigns', day: days[position++ % days.length] }));
-  state.events.forEach((item) => items.push({ id: `Event:${item.id}`, type: 'Event', title: item.name, date: item.date, meta: `${item.location} · ${item.match}% match`, page: 'Events', day: days[position++ % days.length] }));
-  return items;
+  const items = [];
+  const add = (type, item, title, date, meta, page) => {
+    items.push({ id: `${type}:${item.id}`, type, title, date, meta, page, day: calendarDayKey(date) });
+  };
+  state.content.forEach((item) => add('Content', item, item.title, item.date, `${item.channel} · ${item.status}`, 'Content Studio'));
+  state.tasks.forEach((item) => add('Task', item, item.title, item.dueDate || item.meta.split('·').pop().trim().replace(/^Due +/i, ''), `${item.type} · ${item.owner}`, 'Tasks'));
+  state.campaigns.forEach((item) => add('Campaign', item, item.name, item.deadline, `${item.status} · ${item.owner}`, 'Campaigns'));
+  state.events.forEach((item) => add('Event', item, item.name, item.date, `${item.location} · ${item.match}% match`, 'Events'));
+  return items.sort((a, b) => a.day.localeCompare(b.day) || calendarTime(a.date).localeCompare(calendarTime(b.date)));
 }
 
 function calendarItemMarkup(item) {
-  return `<div class="calendar-entry ${item.type.toLowerCase()}"><span class="calendar-type">${item.type.slice(0, 1)}</span><div><b>${escapeHtml(item.title)}</b><small>${escapeHtml(item.date)} · ${escapeHtml(item.meta)}</small></div><aside><button class="text-btn" data-open-calendar="${item.page}">Open</button><button class="text-btn" data-reschedule-calendar="${item.id}">Reschedule</button></aside></div>`;
+  const time = calendarTime(item.date);
+  const label = item.day ? formatCalendarDay(item.day, currentCalendarView === 'Agenda') + (time ? ` at ${time}` : '') : item.date || 'No date set';
+  return `<div class="calendar-entry ${item.type.toLowerCase()}"><span class="calendar-type">${item.type.slice(0, 1)}</span><div><b>${escapeHtml(item.title)}</b><small>${escapeHtml(label)} · ${escapeHtml(item.meta)}</small></div><aside><button class="text-btn" data-open-calendar="${item.page}">Open</button><button class="text-btn" data-reschedule-calendar="${item.id}" ${can('work.manage') ? '' : 'disabled'}>${item.day ? 'Reschedule' : 'Set date'}</button></aside></div>`;
 }
 
 function rescheduleCalendarItem(reference) {
-  const [type, rawId] = reference.split(':'); const id = Number(rawId); let item; let previous; const next = window.prompt('Enter the new schedule or deadline:'); if (!next?.trim()) return;
-  if (type === 'Content') { item = state.content.find((entry) => entry.id === id); if (item) { previous = item.date; item.date = next.trim(); } }
-  if (type === 'Campaign') { item = state.campaigns.find((entry) => entry.id === id); if (item) { previous = item.deadline; item.deadline = next.trim(); } }
-  if (type === 'Event') { item = state.events.find((entry) => entry.id === id); if (item) { previous = item.date; item.date = next.trim(); } }
-  if (type === 'Task') { item = state.tasks.find((entry) => entry.id === id); if (item) { previous = item.meta; item.meta = item.meta.replace(/Due .*/i, `Due ${next.trim()}`); } }
-  if (!item) return; recordActivity('□', `Rescheduled ${type.toLowerCase()}: ${item.title || item.name}`, { actor: 'Alex Morgan', module: 'Calendar', category: 'Decision', evidence: `${previous} → ${next.trim()}` }); persist(); navigate('Calendar'); toast('Schedule updated across the workspace.');
+  if (!requirePermission('work.manage', 'reschedule calendar items')) return;
+  const item = calendarItems().find((entry) => entry.id === reference);
+  if (!item) return;
+  calendarEditReference = reference;
+  $('#calendarEditItem').textContent = item.title;
+  $('#calendarEditDate').value = item.day;
+  $('#calendarEditTime').value = item.type === 'Content' ? calendarTime(item.date) : '';
+  $('#calendarEditTimeLabel').hidden = item.type !== 'Content';
+  const dialog = $('#calendarEditDialog');
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.setAttribute('open', '');
+}
+
+function closeCalendarEdit() {
+  calendarEditReference = '';
+  const dialog = $('#calendarEditDialog');
+  if (typeof dialog.close === 'function') dialog.close();
+  else dialog.removeAttribute('open');
+}
+
+function saveCalendarDate(event) {
+  event.preventDefault();
+  if (!requirePermission('work.manage', 'reschedule calendar items')) return;
+  const previous = calendarItems().find((item) => item.id === calendarEditReference);
+  const day = calendarDayKey($('#calendarEditDate').value);
+  if (!previous || !day) return;
+  const id = Number(calendarEditReference.split(':')[1]);
+  const records = { Content: state.content, Task: state.tasks, Campaign: state.campaigns, Event: state.events };
+  const item = records[previous.type].find((entry) => entry.id === id);
+  if (!item) return;
+  const time = previous.type === 'Content' ? $('#calendarEditTime').value : '';
+  const value = time ? `${day}T${time}` : day;
+  if (previous.type === 'Task') {
+    item.dueDate = day;
+    const metaParts = item.meta.split(' · ').filter((part) => !/^Due\b/i.test(part));
+    item.meta = [...metaParts, `Due ${day}`].join(' · ');
+  } else {
+    item[previous.type === 'Campaign' ? 'deadline' : 'date'] = value;
+  }
+  calendarWeekDate = day;
+  recordActivity('□', `Rescheduled ${previous.type.toLowerCase()}: ${previous.title}`, { actor: currentMember()?.name || 'Workspace member', module: 'Calendar', category: 'Decision', evidence: `${previous.date || 'No date'} → ${value}` });
+  closeCalendarEdit();
+  navigate('Calendar');
+  revealCalendarDay(day);
+  toast('Schedule updated across the workspace.');
+}
+
+function revealCalendarDay(day) {
+  const column = $(`[data-calendar-date="${day}"]`);
+  if (!column) return;
+  const week = column.parentElement;
+  const bounds = week.getBoundingClientRect();
+  const target = column.getBoundingClientRect();
+  if (target.left < bounds.left || target.right > bounds.right) {
+    week.scrollLeft += target.left - bounds.left;
+  }
 }
 
 function briefingItems() {
@@ -681,6 +787,11 @@ function attachModuleEvents(page) {
   $('#createAutomation')?.addEventListener('click', () => { const name = window.prompt('Name this automation rule:'); if (!name?.trim()) return; const trigger = window.prompt('When should it run?', 'Every Monday at 09:00'); if (!trigger?.trim()) return; const action = window.prompt('What should Wave do?', 'Create a task and add it to Daily Briefing'); if (!action?.trim()) return; state.automations.unshift({ id: Date.now(), name: name.trim(), trigger: trigger.trim(), action: action.trim(), status: 'Active', runs: 0, lastRun: 'Never', requiresApproval: true, module: 'Workspace' }); recordActivity('↻', `Created automation: ${name.trim()}`, { actor: 'Alex Morgan', module: 'Automations', category: 'Decision', evidence: `${trigger.trim()} → ${action.trim()} · approval required` }); navigate('Automations'); toast('Governed automation rule created.'); });
   $$('[data-calendar-filter]').forEach((button) => button.addEventListener('click', () => { currentCalendarFilter = button.dataset.calendarFilter; navigate('Calendar'); }));
   $$('[data-calendar-view]').forEach((button) => button.addEventListener('click', () => { currentCalendarView = button.dataset.calendarView; navigate('Calendar'); }));
+  $$('[data-calendar-week]').forEach((button) => button.addEventListener('click', () => {
+    const action = button.dataset.calendarWeek;
+    calendarWeekDate = action === 'today' ? localDateKey() : shiftCalendarDay(calendarWeekDate || localDateKey(), action === 'next' ? 7 : -7);
+    navigate('Calendar');
+  }));
   $$('[data-open-calendar]').forEach((button) => button.addEventListener('click', () => navigate(button.dataset.openCalendar)));
   $$('[data-reschedule-calendar]').forEach((button) => button.addEventListener('click', () => rescheduleCalendarItem(button.dataset.rescheduleCalendar)));
   $$('[data-briefing-filter]').forEach((button) => button.addEventListener('click', () => { currentBriefingFilter = button.dataset.briefingFilter; navigate('Briefing'); }));
@@ -902,7 +1013,9 @@ function attachModuleEvents(page) {
   $$('[data-edit-content]').forEach((button) => button.addEventListener('click', () => {
     const item = state.content.find((content) => content.id === Number(button.dataset.editContent));
     if (!item) return;
-    editingContentId = item.id; $('#contentTitle').value = item.title; $('#contentCopy').value = item.copy; $('#contentChannel').value = item.channel; $('#contentStatus').value = item.status; $('#contentDate').value = item.date === 'Unscheduled' ? '' : item.date;
+    editingContentId = item.id; $('#contentTitle').value = item.title; $('#contentCopy').value = item.copy; $('#contentChannel').value = item.channel; $('#contentStatus').value = item.status;
+    $('#contentDate').value = calendarDayKey(item.date);
+    $('#contentTime').value = calendarTime(item.date);
     const dialog = $('#contentDialog'); if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', '');
   }));
   $$('[data-delete-content]').forEach((button) => button.addEventListener('click', () => {
@@ -1002,7 +1115,7 @@ function navigate(page) {
 }
 
 function openTaskDialog() {
-  $('#taskDate').value = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  $('#taskDate').value = shiftCalendarDay(localDateKey(), 1);
   if (typeof $('#taskDialog').showModal === 'function') $('#taskDialog').showModal();
   else $('#taskDialog').setAttribute('open', '');
   setTimeout(() => $('#taskTitle').focus(), 50);
@@ -1034,7 +1147,8 @@ $('#taskForm').addEventListener('submit', (event) => {
   if (!event.currentTarget.reportValidity()) return;
   const owner = $('#taskOwner').value;
   const title = $('#taskTitle').value.trim();
-  state.tasks.unshift({ id: Date.now(), title, meta: `${owner} · Due ${$('#taskDate').value}`, type: $('#taskPriority').value, icon: '✓', owner: owner.split(' ').map((word) => word[0]).join('').slice(0, 2) });
+  const dueDate = $('#taskDate').value;
+  state.tasks.unshift({ id: Date.now(), title, dueDate, meta: `${owner} · Due ${dueDate}`, type: $('#taskPriority').value, icon: '✓', owner: owner.split(' ').map((word) => word[0]).join('').slice(0, 2) });
   recordActivity('＋', `Created: ${title}`);
   closeTaskDialog();
   if (currentPage === 'Tasks') navigate('Tasks'); else if (currentPage === 'Command Center') { renderTasks(); renderActivity(); }
@@ -1048,14 +1162,33 @@ function closeContentDialog() {
   const dialog = $('#contentDialog'); if (typeof dialog.close === 'function') dialog.close(); else dialog.removeAttribute('open');
 }
 $$('[data-close-content]').forEach((button) => button.addEventListener('click', closeContentDialog));
+$$('[data-close-calendar-edit]').forEach((button) => button.addEventListener('click', closeCalendarEdit));
+$('#calendarEditForm').addEventListener('submit', saveCalendarDate);
 $$('[data-close-preview]').forEach((button) => button.addEventListener('click', () => { const dialog = $('#contentPreviewDialog'); if (typeof dialog.close === 'function') dialog.close(); else dialog.removeAttribute('open'); }));
 $('#contentForm').addEventListener('submit', (event) => {
   event.preventDefault();
   if (!event.currentTarget.reportValidity()) return;
   let item = state.content.find((content) => content.id === editingContentId); const creating = !item;
+  const day = calendarDayKey($('#contentDate').value);
+  const time = $('#contentTime').value;
+  const status = $('#contentStatus').value;
+  if (!day && (status === 'Scheduled' || time)) {
+    toast('Choose a publish date before scheduling.');
+    $('#contentDate').focus();
+    return;
+  }
   if (!item) { item = { id: Date.now(), campaign: 'Unassigned' }; state.content.unshift(item); }
-  item.title = $('#contentTitle').value.trim(); item.copy = $('#contentCopy').value.trim(); item.channel = $('#contentChannel').value; item.status = $('#contentStatus').value; item.date = $('#contentDate').value.trim() || 'Unscheduled';
-  recordActivity('✦', `${creating ? 'Scheduled new content' : 'Updated content'}: ${item.title}`, { actor: 'Alex Morgan', module: 'Content Studio', category: 'Content', evidence: `${item.channel} · ${item.status} · ${item.date}` }); closeContentDialog(); if (currentPage === 'Content Studio' || currentPage === 'Calendar') navigate(currentPage); toast(creating ? 'Content scheduled successfully.' : 'Content changes saved.');
+  item.title = $('#contentTitle').value.trim(); item.copy = $('#contentCopy').value.trim(); item.channel = $('#contentChannel').value; item.status = status;
+  if (day || !item.date || calendarDayKey(item.date)) item.date = day ? (time ? `${day}T${time}` : day) : 'Unscheduled';
+  if (currentPage === 'Calendar' && day) {
+    calendarWeekDate = day;
+    currentCalendarFilter = 'All';
+  }
+  recordActivity('✦', `${creating ? 'Scheduled new content' : 'Updated content'}: ${item.title}`, { actor: 'Alex Morgan', module: 'Content Studio', category: 'Content', evidence: `${item.channel} · ${item.status} · ${item.date}` });
+  closeContentDialog();
+  if (currentPage === 'Content Studio' || currentPage === 'Calendar') navigate(currentPage);
+  if (currentPage === 'Calendar' && day) revealCalendarDay(day);
+  toast(creating && status === 'Scheduled' ? 'Content scheduled successfully.' : 'Content changes saved.');
 });
 
 const commandDialog = $('#commandDialog');

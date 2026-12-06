@@ -129,6 +129,20 @@ textarea:focus{border-color:#39ae7d;box-shadow:0 0 0 3px #e1f6ed}
 .example-banner p{margin:4px 0 0;color:#53645a}
 .invite-notice{margin-bottom:16px}
 .invite-notice button{margin-top:10px}
+.calendar-week-nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.calendar-week-nav>div{display:flex;gap:6px}
+.calendar-week-nav button{min-height:36px;min-width:36px}
+.calendar-week{grid-template-columns:repeat(7,minmax(128px,1fr));overscroll-behavior-inline:contain}
+.calendar-day .calendar-entry,.calendar-undated .calendar-entry{display:grid;grid-template-columns:auto minmax(0,1fr);padding:10px;gap:6px}
+.calendar-day .calendar-entry aside,.calendar-undated .calendar-entry aside{display:flex;position:static;grid-column:1/-1;flex-wrap:wrap;gap:3px}
+.calendar-entry aside button{min-height:30px;font-size:10px}
+.calendar-day .calendar-entry b,.calendar-undated .calendar-entry b{font-size:11px;overflow-wrap:anywhere}
+.calendar-day .calendar-entry small,.calendar-undated .calendar-entry small{font-size:10px}
+.calendar-undated{margin-top:16px;padding:14px}
+.calendar-undated summary{font-weight:700;cursor:pointer}
+.calendar-undated>p{color:var(--muted)}
+.calendar-undated .calendar-entry{margin-top:8px}
+#calendarEditTimeLabel[hidden]{display:none}
 @media(max-width:500px){
   .example-banner{align-items:flex-start;flex-direction:column}
   .onboarding-intro,.onboarding-dialog .onboarding-body{padding:24px}
