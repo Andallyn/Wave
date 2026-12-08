@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const paths = ['README.md', 'index.html', 'plan.md', 'styles.css', 'app.js', 'cloud.js', 'api/run-schedules.js', 'supabase/schema.sql', 'vercel.json', 'package.json'];
+const paths = ['README.md', 'index.html', 'plan.md', 'styles.css', 'app.js', 'cloud.js', 'supabase/enable-reminder-cron.sql', 'supabase/schema.sql', 'vercel.json', 'package.json'];
 const files = new Map(await Promise.all(paths.map(async (path) => [
   path,
   await readFile(new URL(`../${path}`, import.meta.url), 'utf8')
@@ -12,7 +12,7 @@ const html = files.get('index.html');
 const app = files.get('app.js');
 const cloud = files.get('cloud.js');
 const schema = files.get('supabase/schema.sql');
-const scheduler = files.get('api/run-schedules.js');
+const reminderCron = files.get('supabase/enable-reminder-cron.sql');
 const vercel = files.get('vercel.json');
 
 test('loads exactly one canonical application bundle and stylesheet', () => {
@@ -332,10 +332,8 @@ test('provides persistent schedules and actionable notifications', () => {
   ['schedules:', 'notifications:', 'scheduleForm', 'runSchedule', 'processDueSchedules', 'renderNotifications', 'data-run-schedule', 'markAllNotificationsRead'].forEach((marker) => assert.match(app, new RegExp(marker)));
   ['scheduled_jobs', 'notifications_unread_idx', 'scheduled_jobs_due_idx'].forEach((marker) => assert.match(schema, new RegExp(marker)));
   assert.match(html, /id="notificationPanel" aria-live="polite"/);
-  ['CRON_SECRET', 'SUPABASE_SERVICE_ROLE_KEY', 'wave_run_due_reminders'].forEach((marker) => assert.match(scheduler, new RegExp(marker)));
-  assert.match(vercel, /\/api\/run-schedules/);
-  const job = JSON.parse(vercel).crons.find(({ path }) => path === '/api/run-schedules');
-  assert.match(job.schedule, /^(?:[0-5]?\d) (?:[01]?\d|2[0-3]) \* \* \*$/);
+  assert.match(reminderCron, /cron\.schedule\(\s*'wave-due-reminders',\s*'\*\/5 \* \* \* \*',\s*'select public\.wave_run_due_reminders\(\);'\s*\)/);
+  assert.equal(JSON.parse(vercel).crons, undefined);
   assert.match(schema, /for update skip locked/i);
   assert.match(schema, /wave_send_reminder_now/);
   assert.match(cloud, /markNotificationsRead/);
