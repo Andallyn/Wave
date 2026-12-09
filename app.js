@@ -226,7 +226,7 @@ document.addEventListener('click', (event) => {
   event.preventDefault(); event.stopImmediatePropagation(); toast(`${role || 'Viewer'} access is read-only for this action.`);
 }, true);
 document.addEventListener('submit', (event) => {
-  const protectedForms = ['taskForm', 'contentForm', 'brandMemoryForm', 'workspaceForm', 'inviteMemberForm', 'scheduleForm', 'goalForm', 'automationForm', 'customerForm', 'invoiceForm'];
+  const protectedForms = ['taskForm', 'contentForm', 'brandMemoryForm', 'workspaceForm', 'inviteMemberForm', 'scheduleForm', 'goalForm', 'automationForm', 'customerForm', 'customerHealthForm', 'invoiceForm'];
   if (!protectedForms.includes(event.target.id) || can('work.manage')) return;
   event.preventDefault(); event.stopImmediatePropagation(); toast(`${currentMember()?.role || 'Viewer'} access cannot submit workspace changes.`);
 }, true);
@@ -249,6 +249,7 @@ let currentCalendarView = 'Week';
 let currentAutomationFilter = 'All';
 let currentCustomerFilter = 'All';
 let currentCustomerId = null;
+let editingCustomerHealth = null;
 let currentFinanceFilter = 'All';
 let currentLeadFilter = 'All';
 let currentLeadId = null;
@@ -547,12 +548,17 @@ const views = {
       <section class="event-grid">${state.events.map((event) => `<article class="module-card event-card"><div class="event-score"><span>${event.match}%</span><small>match</small></div><span class="event-date">${event.date}</span><h3>${event.name}</h3><p>⌖ ${event.location}</p><div class="match-reasons"><span>Builder audience</span><span>Partnership potential</span></div><footer><small>${event.deadline}</small><button class="${event.saved ? 'saved-btn' : 'secondary-btn'}" data-save-event="${event.id}">${event.saved ? '✓ Saved' : '＋ Save'}</button></footer></article>`).join('')}</section>`;
   },
   Customers() {
-    if (!currentCustomerId && state.customers.length) currentCustomerId = state.customers[0].id; const visible = currentCustomerFilter === 'All' ? state.customers : state.customers.filter((customer) => customer.health === currentCustomerFilter); const customer = state.customers.find((item) => item.id === currentCustomerId) || visible[0] || state.customers[0]; const milestones = customer?.milestones || []; const interactions = customer?.interactions || []; const planProgress = milestones.length ? Math.round(milestones.filter((item) => item.done).length / milestones.length * 100) : 0; const average = Math.round(state.customers.reduce((sum, item) => sum + item.score, 0) / state.customers.length);
+    const visible = currentCustomerFilter === 'All' ? state.customers : state.customers.filter((customer) => customer.health === currentCustomerFilter);
+    const customer = visible.find((item) => item.id === currentCustomerId) || visible[0];
+    const milestones = customer?.milestones || [];
+    const interactions = customer?.interactions || [];
+    const planProgress = milestones.length ? Math.round(milestones.filter((item) => item.done).length / milestones.length * 100) : 0;
+    const average = state.customers.length ? Math.round(state.customers.reduce((sum, item) => sum + item.score, 0) / state.customers.length) : '—';
     return `${pageHeader('Customer Success', 'Turn health signals into accountable success plans, interventions, and expansion.', '<button class="primary-btn" id="syncCustomers">↻ Sync health data</button>')}
       ${summaryCards([{ icon: '♥', value: average, label: 'Average health' }, { icon: '!', value: state.customers.filter((item) => item.health === 'At risk').length, label: 'At-risk accounts', color: 'amber' }, { icon: '$', value: money(state.customers.reduce((sum, item) => sum + (item.value || 0), 0)), label: 'Managed value', color: 'blue' }, { icon: '✓', value: state.customers.filter((item) => item.health === 'Healthy').length, label: 'Healthy accounts', color: 'purple' }])}
       <section class="customer-toolbar module-card"><div class="segmented">${['All', 'Healthy', 'Watch', 'At risk'].map((filter) => `<button class="${currentCustomerFilter === filter ? 'active' : ''}" data-customer-filter="${filter}">${filter}</button>`).join('')}</div><small>Health combines usage, support, engagement, and relationship signals.</small></section>
       <section class="customer-workspace"><aside class="module-card customer-list"><div class="module-card-head"><div><h3>Accounts</h3><p>Select an account to inspect its success plan.</p></div></div>${visible.map((item) => `<button class="customer-select ${customer?.id === item.id ? 'active' : ''}" data-select-customer="${item.id}"><i class="company-avatar">${item.name[0]}</i><span><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.owner || 'Unassigned')} · Renewal ${escapeHtml(item.renewal || 'Not set')}</small></span><em class="health ${item.health.toLowerCase().replace(' ', '-')}">${item.score} · ${item.health}</em></button>`).join('') || emptyState('♙', 'No accounts match', 'Choose another health filter.')}</aside>
-      ${customer ? `<div class="customer-detail"><article class="module-card customer-profile"><header><div><p class="eyebrow">CUSTOMER SUCCESS PLAN</p><h2>${escapeHtml(customer.name)}</h2><p>${escapeHtml(customer.reason)}</p></div><div><strong>${customer.score}</strong><small>Health score</small></div></header><div class="customer-facts"><span><small>Owner</small><b>${escapeHtml(customer.owner || 'Unassigned')}</b></span><span><small>Renewal</small><b>${escapeHtml(customer.renewal || 'Not set')}</b></span><span><small>Value</small><b>${money(customer.value || 0)}</b></span><span><small>Trend</small><b class="${customer.trend > 0 ? 'positive-text' : 'negative-text'}">${customer.trend > 0 ? '+' : ''}${customer.trend}</b></span></div><div class="customer-profile-actions"><button class="primary-btn" data-customer-task="${customer.id}">Create task · ${escapeHtml(customer.action)}</button><button class="secondary-btn" data-update-customer-health="${customer.id}">Update health</button><button class="secondary-btn" data-add-customer-note="${customer.id}">＋ Add note</button></div></article><div class="customer-detail-grid"><article class="module-card"><div class="module-card-head"><div><h3>Success milestones</h3><p>${planProgress}% complete</p></div><strong>${milestones.filter((item) => item.done).length}/${milestones.length}</strong></div><div class="success-plan">${milestones.map((milestone, index) => `<button class="success-milestone ${milestone.done ? 'done' : ''}" data-customer-milestone="${customer.id}:${index}"><span>${milestone.done ? '✓' : ''}</span><b>${escapeHtml(milestone.title)}</b></button>`).join('') || emptyState('✓', 'No milestones yet', 'Add a note to capture the next success outcome.')}</div></article><article class="module-card"><div class="module-card-head"><div><h3>Interaction history</h3><p>Relationship context shared across the team.</p></div></div><div class="interaction-list">${interactions.map((entry) => `<div><span class="avatar">${entry.author.split(' ').map((part) => part[0]).join('').slice(0, 2)}</span><p><b>${escapeHtml(entry.note)}</b><small>${escapeHtml(entry.author)} · ${escapeHtml(entry.time)}</small></p></div>`).join('') || emptyState('♙', 'No interactions', 'Add the first customer note.')}</div></article></div></div>` : ''}</section>`;
+      ${customer ? `<div class="customer-detail"><article class="module-card customer-profile"><header><div><p class="eyebrow">CUSTOMER SUCCESS PLAN</p><h2>${escapeHtml(customer.name)}</h2><p>${escapeHtml(customer.healthUpdate ? (customer.healthUpdate.reason || "Score updated manually.") : customer.reason)}</p></div><div><strong>${customer.score}</strong><small>Health score · ${escapeHtml(customer.health)}</small></div></header><div class="customer-facts"><span><small>Owner</small><b>${escapeHtml(customer.owner || 'Unassigned')}</b></span><span><small>Renewal</small><b>${escapeHtml(customer.renewal || 'Not set')}</b></span><span><small>Value</small><b>${money(customer.value || 0)}</b></span><span><small>Trend</small><b class="${customer.trend > 0 ? 'positive-text' : 'negative-text'}">${customer.trend > 0 ? '+' : ''}${customer.trend}</b></span></div><div class="customer-profile-actions"><button class="primary-btn" data-customer-task="${customer.id}">Create task · ${escapeHtml(customer.action)}</button><button class="secondary-btn" data-update-customer-health="${customer.id}" ${can('work.manage') ? '' : 'disabled'}>Update health</button><button class="secondary-btn" data-add-customer-note="${customer.id}">＋ Add note</button></div></article><div class="customer-detail-grid"><article class="module-card"><div class="module-card-head"><div><h3>Success milestones</h3><p>${planProgress}% complete</p></div><strong>${milestones.filter((item) => item.done).length}/${milestones.length}</strong></div><div class="success-plan">${milestones.map((milestone, index) => `<button class="success-milestone ${milestone.done ? 'done' : ''}" data-customer-milestone="${customer.id}:${index}"><span>${milestone.done ? '✓' : ''}</span><b>${escapeHtml(milestone.title)}</b></button>`).join('') || emptyState('✓', 'No milestones yet', 'Add a note to capture the next success outcome.')}</div></article><article class="module-card"><div class="module-card-head"><div><h3>Interaction history</h3><p>Relationship context shared across the team.</p></div></div><div class="interaction-list">${interactions.map((entry) => `<div><span class="avatar">${entry.author.split(' ').map((part) => part[0]).join('').slice(0, 2)}</span><p><b>${escapeHtml(entry.note)}</b><small>${escapeHtml(entry.author)} · ${escapeHtml(entry.time)}</small></p></div>`).join('') || emptyState('♙', 'No interactions', 'Add the first customer note.')}</div></article></div></div>` : ''}</section>`;
   },
   Finance() {
     if (!currentInvoiceId && state.invoices.length) currentInvoiceId = state.invoices[0].id; const visible = currentFinanceFilter === 'All' ? state.invoices : state.invoices.filter((invoice) => invoice.status === currentFinanceFilter); const selected = state.invoices.find((invoice) => invoice.id === currentInvoiceId) || visible[0] || state.invoices[0]; const outstanding = state.invoices.filter((invoice) => invoice.status !== 'Paid').reduce((sum, invoice) => sum + invoice.amount, 0); const ready = state.invoices.filter((invoice) => invoice.status === 'Ready to pay').reduce((sum, invoice) => sum + invoice.amount, 0);
@@ -596,7 +602,7 @@ const views = {
     if (currentSettingsTab === 'Agents') body = `<article class="module-card settings-main"><div class="module-card-head"><div><h3>Agent controls</h3><p>Pause specialists and review their current operating boundary.</p></div></div><div id="agentList"></div><div class="settings-section"><h3>Approval policy</h3><div class="policy-row"><span><b>External publishing</b><small>Content always requires a human reviewer.</small></span><strong>Required</strong></div><div class="policy-row"><span><b>First partner outreach</b><small>New contacts cannot be messaged autonomously.</small></span><strong>Required</strong></div><div class="policy-row"><span><b>Payment instructions</b><small>Requires two authorized reviewers.</small></span><strong>Dual approval</strong></div></div><button class="reset-btn" id="resetDemo">Reset demo workspace</button></article>`;
     if (currentSettingsTab === 'Brand memory') body = `<article class="module-card settings-main"><div class="module-card-head"><div><h3>Brand memory</h3><p>The shared context Wave uses when generating content and recommendations.</p></div><span class="live-chip"><i></i>Used by agents</span></div><form id="brandMemoryForm" class="brand-form"><label>Brand name<input name="name" value="${escapeHtml(state.brandProfile.name)}" required ${can('brand.manage') ? '' : 'disabled'}></label><label>Website<input name="website" type="url" value="${escapeHtml(state.brandProfile.website || '')}" ${can('brand.manage') ? '' : 'disabled'}></label><label>Voice and tone<textarea name="voice" rows="3" required ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.voice)}</textarea></label><label>Primary audience<textarea name="audience" rows="3" required ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.audience)}</textarea></label><label>Core promise<textarea name="promise" rows="3" required ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.promise)}</textarea></label><label>Business objectives<textarea name="objectives" rows="3" ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.objectives || '')}</textarea></label><label>Words and claims to avoid<textarea name="avoid" rows="3" ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.avoid)}</textarea></label><label>Preferred language<textarea name="terms" rows="3" ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.terms)}</textarea></label><fieldset><legend>Primary channels</legend><div class="channel-options">${['LinkedIn', 'X', 'Discord', 'Telegram'].map((channel) => `<label><input type="checkbox" name="channels" value="${channel}" ${state.brandProfile.channels?.includes(channel) ? 'checked' : ''} ${can('brand.manage') ? '' : 'disabled'}>${channel}</label>`).join('')}</div></fieldset><div class="brand-memory-foot"><small>Changes are recorded in Audit Trail and apply to future generated drafts.</small><button class="primary-btn" type="submit" ${can('brand.manage') ? '' : 'disabled'}>Save brand memory</button></div></form></article>`;
     if (currentSettingsTab === 'Members & roles') body = `<article class="module-card settings-main"><div class="module-card-head"><div><h3>${escapeHtml(state.workspace.name)} team</h3><p>Invite collaborators and enforce responsibility with workspace roles.</p></div><span class="safe-chip">${state.members.length} members</span></div><form id="workspaceForm" class="workspace-form"><label>Workspace name<input name="name" value="${escapeHtml(state.workspace.name)}" required ${can('workspace.manage') ? '' : 'disabled'}></label><label>Workspace type<select name="type" ${can('workspace.manage') ? '' : 'disabled'}>${['Growth workspace', 'Agency workspace', 'Community workspace'].map((type) => `<option ${state.workspace.type === type ? 'selected' : ''}>${type}</option>`).join('')}</select></label><button class="secondary-btn" ${can('workspace.manage') ? '' : 'disabled'}>Save workspace</button></form><div class="role-guide">${Object.entries(roleDescriptions).map(([role, permissions]) => `<div><b>${role}</b><small>${permissions}</small></div>`).join('')}</div><form id="inviteMemberForm" class="invite-form"><label>Email<input name="email" type="email" placeholder="teammate@company.com" required ${can('members.invite') ? '' : 'disabled'}></label><label>Role<select name="role" ${can('members.invite') ? '' : 'disabled'}>${Object.keys(roleDescriptions).filter((role) => role !== 'Owner').map((role) => `<option>${role}</option>`).join('')}</select></label><button class="primary-btn" ${can('members.invite') ? '' : 'disabled'}>Send invitation</button></form><div class="member-list">${state.members.map((member) => `<div class="member-row"><span class="avatar">${escapeHtml(member.initials)}</span><span><b>${escapeHtml(member.name)}${member.id === state.workspace.currentMemberId ? ' · You' : ''}</b><small>${escapeHtml(member.email)}</small></span><select data-member-role="${member.id}" aria-label="Role for ${escapeHtml(member.name)}" ${can('members.manage') && member.id !== state.workspace.currentMemberId ? '' : 'disabled'}>${Object.keys(roleDescriptions).map((role) => `<option ${member.role === role ? 'selected' : ''}>${role}</option>`).join('')}</select><small>${escapeHtml(roleDescriptions[member.role] || '')}</small></div>`).join('')}</div>${state.invitations.length ? `<div class="pending-invites"><h3>Pending invitations</h3>${state.invitations.map((invite) => `<div><span class="avatar pending">${initialsFor(invite.email)}</span><span><b>${escapeHtml(invite.email)}</b><small>${escapeHtml(invite.role)} · Invited ${escapeHtml(invite.createdAt)}</small></span><em>${escapeHtml(invite.status)}</em>${invite.inviteUrl ? `<button class="text-btn" data-copy-invite="${invite.id}">Copy link</button>` : ''}<button class="text-btn" data-cancel-invite="${invite.id}" ${can('members.invite') ? '' : 'disabled'}>Cancel</button></div>`).join('')}</div>` : ''}</article>`;
-    if (currentSettingsTab === 'Schedules & notifications') body = `<article class="module-card settings-main"><div class="module-card-head"><div><h3>Operating schedules</h3><p>${cloudWorkspaceLoaded && window.WaveCloud?.workspaceId() ? 'Send in-app reminders to your team. Times are in UTC. Background delivery checks once daily on the current hosting plan.' : 'Try reminders in this browser. Sign in and create a shared workspace for background delivery.'}</p></div><span class="safe-chip">${state.schedules.filter((item) => item.status === 'Active').length} active</span></div><form id="scheduleForm" class="schedule-form"><label>Schedule name<input name="name" required placeholder="Monday community digest" ${can('schedules.manage') ? '' : 'disabled'}></label><label>Workflow<select name="workflow" ${can('schedules.manage') ? '' : 'disabled'}><option>Daily briefing</option><option>Community digest</option><option>Campaign report</option><option>Partnership follow-up</option></select></label><label>Cadence<select name="cadence" ${can('schedules.manage') ? '' : 'disabled'}><option>Every day at 09:00</option><option>Weekdays at 09:00</option><option>Mondays at 10:00</option><option>Fridays at 16:00</option></select></label><label class="notify-option"><input name="notify" type="checkbox" checked ${can('schedules.manage') ? '' : 'disabled'}> Notify workspace members</label><button class="primary-btn" ${can('schedules.manage') ? '' : 'disabled'}>Create schedule</button></form><div class="schedule-list">${state.schedules.length ? state.schedules.map((schedule) => `<article><span class="schedule-status ${schedule.status.toLowerCase()}"></span><div><b>${escapeHtml(schedule.name)}</b><small>${escapeHtml(schedule.workflow)} · ${escapeHtml(schedule.cadence)}</small><small>Next ${escapeHtml(scheduleDate(schedule.nextRunAt, schedule.nextRun || '—'))} · Last ${escapeHtml(scheduleDate(schedule.lastRunAt, schedule.lastRun || 'Not sent yet'))}</small></div><em class="status-pill ${schedule.status === 'Active' ? 'scheduled' : ''}">${schedule.status}</em><button class="secondary-btn compact" data-run-schedule="${schedule.id}" ${can('schedules.manage') && schedule.status === 'Active' && schedule.notify ? '' : 'disabled'}>Send now</button><button class="text-btn" data-toggle-schedule="${schedule.id}" ${can('schedules.manage') ? '' : 'disabled'}>${schedule.status === 'Active' ? 'Pause' : 'Activate'}</button></article>`).join('') : '<p class="empty-state">No reminders yet. Create one above to get started.</p>'}</div><div class="notification-preferences"><h3>Notification behavior</h3><p>Scheduled reminders appear in the notification bell and open the relevant Wave page.</p><button class="secondary-btn" id="markAllNotificationsRead">Mark all notifications read</button></div></article>`;
+    if (currentSettingsTab === 'Schedules & notifications') body = `<article class="module-card settings-main"><div class="module-card-head"><div><h3>Operating schedules</h3><p>${cloudWorkspaceLoaded && window.WaveCloud?.workspaceId() ? 'Send in-app reminders to your team. Times are in UTC. Background delivery checks every five minutes.' : 'Try reminders in this browser. Sign in and create a shared workspace for background delivery.'}</p></div><span class="safe-chip">${state.schedules.filter((item) => item.status === 'Active').length} active</span></div><form id="scheduleForm" class="schedule-form"><label>Schedule name<input name="name" required placeholder="Monday community digest" ${can('schedules.manage') ? '' : 'disabled'}></label><label>Workflow<select name="workflow" ${can('schedules.manage') ? '' : 'disabled'}><option>Daily briefing</option><option>Community digest</option><option>Campaign report</option><option>Partnership follow-up</option></select></label><label>Cadence<select name="cadence" ${can('schedules.manage') ? '' : 'disabled'}><option>Every day at 09:00</option><option>Weekdays at 09:00</option><option>Mondays at 10:00</option><option>Fridays at 16:00</option></select></label><label class="notify-option"><input name="notify" type="checkbox" checked ${can('schedules.manage') ? '' : 'disabled'}> Notify workspace members</label><button class="primary-btn" ${can('schedules.manage') ? '' : 'disabled'}>Create schedule</button></form><div class="schedule-list">${state.schedules.length ? state.schedules.map((schedule) => `<article><span class="schedule-status ${schedule.status.toLowerCase()}"></span><div><b>${escapeHtml(schedule.name)}</b><small>${escapeHtml(schedule.workflow)} · ${escapeHtml(schedule.cadence)}</small><small>Next ${escapeHtml(scheduleDate(schedule.nextRunAt, schedule.nextRun || '—'))} · Last ${escapeHtml(scheduleDate(schedule.lastRunAt, schedule.lastRun || 'Not sent yet'))}</small></div><em class="status-pill ${schedule.status === 'Active' ? 'scheduled' : ''}">${schedule.status}</em><button class="secondary-btn compact" data-run-schedule="${schedule.id}" ${can('schedules.manage') && schedule.status === 'Active' && schedule.notify ? '' : 'disabled'}>Send now</button><button class="text-btn" data-toggle-schedule="${schedule.id}" ${can('schedules.manage') ? '' : 'disabled'}>${schedule.status === 'Active' ? 'Pause' : 'Activate'}</button></article>`).join('') : '<p class="empty-state">No reminders yet. Create one above to get started.</p>'}</div><div class="notification-preferences"><h3>Notification behavior</h3><p>Open the notification bell to check for new reminders. Each reminder opens the relevant Wave page.</p><button class="secondary-btn" id="markAllNotificationsRead">Mark all notifications read</button></div></article>`;
     if (currentSettingsTab === 'Account & cloud') body = `<article class="module-card settings-main cloud-account-panel"><div class="module-card-head"><div><h3>Account & cloud workspace</h3><p>Move from one-browser demo storage to a private account-backed workspace.</p></div><span class="cloud-status ${cloudStatus.authenticated ? 'connected' : cloudStatus.configured ? 'ready' : 'local'}">${cloudStatus.authenticated ? 'Cloud connected' : cloudStatus.configured ? 'Ready to sign in' : 'Local beta mode'}</span></div>${!cloudStatus.configured ? `<div class="cloud-setup"><h3>Cloud connection not configured</h3><p>Wave is safely continuing in local beta mode. Connect a Supabase project using the repository setup guide to enable real accounts and private cloud sync.</p><ol><li>Create a Supabase project.</li><li>Run <code>supabase/schema.sql</code> in its SQL editor.</li><li>Add the public project URL and anon key to <code>config.js</code>.</li><li>Redeploy and return here to create an account.</li></ol><a class="primary-btn" href="https://github.com/Andallyn/Wave/blob/main/docs/CLOUD_SETUP.md" target="_blank" rel="noopener">Open setup guide</a></div>` : cloudStatus.authenticated ? `<div class="cloud-connected"><span class="avatar">${escapeHtml((cloudStatus.email || 'U').slice(0, 2).toUpperCase())}</span><div><b>${escapeHtml(cloudStatus.email)}</b><small>Authenticated with Supabase · private workspace policy enabled</small></div></div><div class="cloud-actions"><button class="primary-btn" id="saveCloudNow" type="button">Save to cloud now</button><button class="secondary-btn" id="importLocalCloud" type="button">Import this browser workspace</button><button class="reset-btn" id="cloudSignOut" type="button">Sign out</button></div><div class="beta-notice"><b>Importing replaces your cloud workspace.</b><p>Your current browser data remains available locally. Wave never uses a Supabase service-role key in the browser.</p></div>` : `<div class="auth-grid"><form id="cloudSignInForm" class="cloud-auth-form"><h3>Sign in</h3><p>Open your private Wave workspace.</p><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" autocomplete="current-password" minlength="8" required></label><button class="primary-btn" type="submit">Sign in</button></form><form id="cloudSignUpForm" class="cloud-auth-form"><h3>Create beta account</h3><p>Your Supabase project may require email confirmation.</p><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button class="secondary-btn" type="submit">Create account</button></form></div>`}<p class="cloud-message" role="status">${escapeHtml(cloudStatus.message || '')}</p></article>`;
     if (currentSettingsTab === 'Reliability') {
       const diagnostics = readDiagnostics(); const stateBytes = new Blob([JSON.stringify(state)]).size; let lastSaved = 'Not saved in this browser yet';
@@ -753,6 +759,85 @@ function applyApprovalDecision(id, status) {
   updateApprovalBadge(); navigate('Approvals'); toast(`Decision recorded: ${status.toLowerCase()}.`);
 }
 
+function customerHealthStatus(score) {
+  return score < 65 ? 'At risk' : score < 80 ? 'Watch' : 'Healthy';
+}
+
+function readCustomerHealthScore() {
+  const score = $('#customerHealthScore').valueAsNumber;
+  return Number.isInteger(score) && score >= 0 && score <= 100 ? score : null;
+}
+
+function previewCustomerHealth() {
+  const score = readCustomerHealthScore();
+  $('#customerHealthPreview').textContent = score === null ? '' : `New status: ${customerHealthStatus(score)}`;
+}
+
+function openCustomerHealth(id) {
+  if (!requirePermission('work.manage', 'update customer health')) return;
+  const customer = state.customers.find((item) => item.id === id);
+  if (!customer) return;
+  const dialog = $('#customerHealthDialog');
+  if (dialog.open) return;
+  editingCustomerHealth = customer;
+  $('#customerHealthContext').textContent = `${customer.name} · Current score ${customer.score} (${customer.health})`;
+  $('#customerHealthScore').value = customer.score;
+  $('#customerHealthReason').value = '';
+  previewCustomerHealth();
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.setAttribute('open', '');
+  $('#customerHealthScore').focus();
+}
+
+function closeCustomerHealth() {
+  editingCustomerHealth = null;
+  $('#customerHealthForm').reset();
+  const dialog = $('#customerHealthDialog');
+  if (typeof dialog.close === 'function') dialog.close();
+  else dialog.removeAttribute('open');
+}
+
+function saveCustomerHealth(event) {
+  event.preventDefault();
+  if (!requirePermission('work.manage', 'update customer health')) return;
+  const customer = editingCustomerHealth;
+  if (!customer || !state.customers.includes(customer)) {
+    closeCustomerHealth();
+    toast('This customer is no longer open.');
+    return;
+  }
+  const score = readCustomerHealthScore();
+  if (score === null) {
+    toast('Enter a whole-number health score from 0 to 100.');
+    return;
+  }
+  const reason = $('#customerHealthReason').value.trim();
+  const previous = customer.score;
+  const status = customerHealthStatus(score);
+  if (score === previous && !reason && status === customer.health) {
+    closeCustomerHealth();
+    toast('Health score is unchanged.');
+    return;
+  }
+  if (score !== previous) customer.trend = score - previous;
+  customer.score = score;
+  customer.health = status;
+  customer.healthUpdate = { reason };
+  currentCustomerId = customer.id;
+  if (currentCustomerFilter !== 'All' && currentCustomerFilter !== status) currentCustomerFilter = status;
+  recordActivity('♥', `Updated customer health: ${customer.name}`, {
+    actor: currentMember()?.name || 'Workspace member',
+    module: 'Customers',
+    category: 'Decision',
+    evidence: `${previous} → ${score} · ${status}${reason ? ` · ${reason}` : ''}`
+  });
+  closeCustomerHealth();
+  navigate('Customers');
+  const edit = $(`[data-update-customer-health="${customer.id}"]`);
+  edit?.focus({ preventScroll: true });
+  toast('Customer health updated.');
+}
+
 function attachModuleEvents(page) {
   $('#demoInvoiceReviewer')?.addEventListener('change', (event) => {
     demoInvoiceReviewer = event.target.value;
@@ -775,7 +860,7 @@ function attachModuleEvents(page) {
   $$('[data-select-customer]').forEach((button) => button.addEventListener('click', () => { currentCustomerId = Number(button.dataset.selectCustomer); navigate('Customers'); }));
   $$('[data-customer-milestone]').forEach((button) => button.addEventListener('click', () => { const [customerId, index] = button.dataset.customerMilestone.split(':').map(Number); const customer = state.customers.find((item) => item.id === customerId); const milestone = customer?.milestones?.[index]; if (!milestone) return; milestone.done = !milestone.done; recordActivity('♙', `${milestone.done ? 'Completed' : 'Reopened'} customer milestone: ${milestone.title}`, { actor: 'Alex Morgan', module: 'Customers', category: 'Decision', evidence: customer.name }); navigate('Customers'); toast('Customer success plan updated.'); }));
   $$('[data-add-customer-note]').forEach((button) => button.addEventListener('click', () => { const customer = state.customers.find((item) => item.id === Number(button.dataset.addCustomerNote)); if (!customer) return; const note = window.prompt(`Add an interaction note for ${customer.name}:`); if (!note?.trim()) return; customer.interactions = customer.interactions || []; customer.interactions.unshift({ note: note.trim(), time: 'just now', author: 'Alex Morgan' }); recordActivity('♙', `Added customer note for ${customer.name}`, { actor: 'Alex Morgan', module: 'Customers', category: 'Operations', evidence: note.trim() }); navigate('Customers'); toast('Customer interaction saved.'); }));
-  $$('[data-update-customer-health]').forEach((button) => button.addEventListener('click', () => { const customer = state.customers.find((item) => item.id === Number(button.dataset.updateCustomerHealth)); if (!customer) return; const score = Number(window.prompt(`Update ${customer.name} health score (0–100):`, String(customer.score))); if (!Number.isFinite(score) || score < 0 || score > 100) { toast('Enter a health score from 0 to 100.'); return; } const previous = customer.score; customer.trend = score - previous; customer.score = score; customer.health = score < 65 ? 'At risk' : score < 80 ? 'Watch' : 'Healthy'; recordActivity('♥', `Updated customer health: ${customer.name}`, { actor: 'Alex Morgan', module: 'Customers', category: 'Decision', evidence: `${previous} → ${score} · ${customer.health}` }); navigate('Customers'); toast('Customer health updated with evidence.'); }));
+  $$('[data-update-customer-health]').forEach((button) => button.addEventListener('click', () => openCustomerHealth(Number(button.dataset.updateCustomerHealth))));
   $('#scheduleContent, [data-schedule-content]')?.addEventListener('click', () => { editingContentId = null; $('#contentForm').reset(); $('#contentStatus').value = 'Scheduled'; const dialog = $('#contentDialog'); if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', ''); });
   $$('[data-automation-filter]').forEach((button) => button.addEventListener('click', () => { currentAutomationFilter = button.dataset.automationFilter; navigate('Automations'); }));
   $$('[data-toggle-automation]').forEach((button) => button.addEventListener('click', () => { const rule = state.automations.find((item) => item.id === Number(button.dataset.toggleAutomation)); if (!rule) return; rule.status = rule.status === 'Active' ? 'Paused' : 'Active'; recordActivity('↻', `${rule.status}: ${rule.name}`, { actor: 'Alex Morgan', module: 'Automations', category: 'Decision', evidence: `${rule.trigger} · ${rule.requiresApproval ? 'Human approval retained' : 'Within agent boundary'}` }); navigate('Automations'); toast(`Automation ${rule.status.toLowerCase()}.`); }));
@@ -1082,7 +1167,7 @@ function attachModuleEvents(page) {
   $$('[data-save-event]').forEach((button) => button.addEventListener('click', () => { const event = state.events.find((item) => item.id === Number(button.dataset.saveEvent)); event.saved = !event.saved; recordActivity('□', `${event.saved ? 'Saved' : 'Removed'} event: ${event.name}`); navigate('Events'); toast(event.saved ? 'Event saved with deadline reminders.' : 'Event removed from your plan.'); }));
   $('#refreshEvents')?.addEventListener('click', () => toast('Event matches refreshed from your goals and budget.'));
   $$('[data-customer-task]').forEach((button) => button.addEventListener('click', () => { const customer = state.customers.find((item) => item.id === Number(button.dataset.customerTask)); state.tasks.unshift({ id: Date.now(), title: `${customer.action}: ${customer.name}`, meta: 'Customer Advocate · Due in 2 days', type: customer.health === 'At risk' ? 'Urgent' : 'Review', icon: '♙', owner: 'AM' }); recordActivity('♙', `Created customer action for ${customer.name}`, { actor: 'Alex Morgan', module: 'Customers', category: 'Operations', evidence: `${customer.action} · task routed to Customer Advocate` }); persist(); $('#taskBadge').textContent = state.tasks.length; navigate('Tasks'); toast('Customer intervention created and opened in Tasks.'); }));
-  $('#syncCustomers')?.addEventListener('click', () => toast('Customer health sources synced successfully.'));
+  $('#syncCustomers')?.addEventListener('click', () => toast('Live health sources are not connected. Update a customer’s score manually.'));
   $$('[data-approve-invoice]').forEach((button) => button.addEventListener('click', () => reviewInvoice(state.invoices.find((item) => item.id === Number(button.dataset.approveInvoice)), false, button)));
   $('#uploadInvoice')?.addEventListener('click', () => { if (!can('work.manage')) return; const vendor = window.prompt('Vendor name:'); if (!vendor?.trim()) return; const amount = Number(window.prompt('Invoice amount:', '1000')); if (!Number.isFinite(amount) || amount <= 0) { toast('Enter a valid invoice amount.'); return; } const deliverable = window.prompt('Related deliverable or contract:', 'Campaign deliverable'); if (!deliverable?.trim()) return; const due = window.prompt('Due date:', 'Aug 15'); if (!due?.trim()) return; const id = Date.now(); state.invoices.unshift({ id, vendor: vendor.trim(), amount, due: due.trim(), status: 'Draft', deliverable: deliverable.trim(), approvalCount: 0, matchStatus: 'Needs evidence', reference: `INV-${String(id).slice(-4)}`, submittedBy: currentMember()?.name || 'Workspace member' }); currentInvoiceId = id; recordActivity('$', `Added invoice: ${vendor.trim()}`, { actor: 'Alex Morgan', module: 'Finance', category: 'Operations', evidence: `${money(amount)} · ${deliverable.trim()} · evidence required` }); navigate('Finance'); toast('Invoice added as a draft. Match evidence before approval.'); });
   $('#exportReport')?.addEventListener('click', () => { const report = `Wave outcome report\nApproved outcomes: ${state.completed}\nEstimated time saved: 41h\nApproval rate: 92%`; const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([report], { type: 'text/plain' })); link.download = 'wave-outcome-report.txt'; link.click(); URL.revokeObjectURL(link.href); toast('Outcome report exported.'); });
@@ -1150,6 +1235,10 @@ function closeContentDialog() {
   const dialog = $('#contentDialog'); if (typeof dialog.close === 'function') dialog.close(); else dialog.removeAttribute('open');
 }
 $$('[data-close-content]').forEach((button) => button.addEventListener('click', closeContentDialog));
+$$('[data-close-customer-health]').forEach((button) => button.addEventListener('click', closeCustomerHealth));
+$('#customerHealthDialog').addEventListener('cancel', (event) => { event.preventDefault(); closeCustomerHealth(); });
+$('#customerHealthScore').addEventListener('input', previewCustomerHealth);
+$('#customerHealthForm').addEventListener('submit', saveCustomerHealth);
 $$('[data-close-preview]').forEach((button) => button.addEventListener('click', () => { const dialog = $('#contentPreviewDialog'); if (typeof dialog.close === 'function') dialog.close(); else dialog.removeAttribute('open'); }));
 $('#contentForm').addEventListener('submit', (event) => {
   event.preventDefault();
@@ -1171,7 +1260,30 @@ function openCommands() { if (typeof commandDialog.showModal === 'function') com
 $('#searchTrigger').addEventListener('click', openCommands);
 $('#commandInput').addEventListener('input', (event) => renderCommands(event.target.value));
 document.addEventListener('keydown', (event) => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); openCommands(); } });
-$('#notificationButton').addEventListener('click', () => { renderNotifications(); $('#notificationPanel').classList.toggle('show'); });
+let notificationRefresh = 0;
+$('#notificationButton').addEventListener('click', async () => {
+  const panel = $('#notificationPanel');
+  const opening = !panel.classList.contains('show');
+  renderNotifications();
+  panel.classList.toggle('show', opening);
+  const workspace = state;
+  const workspaceId = window.WaveCloud?.workspaceId();
+  if (!opening || !cloudWorkspaceLoaded || !workspaceId) return;
+  const request = ++notificationRefresh;
+  const isCurrent = () => request === notificationRefresh && state === workspace && window.WaveCloud.workspaceId() === workspaceId;
+  try {
+    const latest = await window.WaveCloud.loadNotifications();
+    if (!isCurrent()) return;
+    const current = new Map(state.notifications.map((item) => [item.id, item]));
+    const local = state.notifications.filter((item) => typeof item.id === 'number');
+    state.notifications = [...latest.map((item) => current.get(item.id)?.read ? { ...item, read: true } : item), ...local].slice(0, 50);
+    renderNotifications();
+  } catch (error) {
+    if (!isCurrent()) return;
+    captureDiagnostic('Notification sync error', error.message);
+    if (panel.classList.contains('show')) toast('Could not refresh reminders. Reopen notifications to try again.');
+  }
+});
 $('#mobileMenu').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
 
 // Every visible control should acknowledge a click. Feature-specific handlers above

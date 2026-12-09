@@ -104,6 +104,22 @@
   <dialog id="taskDialog"><form id="taskForm"><div class="dialog-head"><div><span class="dialog-icon">✓</span><div><h2>Create a new task</h2><p>Route work to a teammate or specialist agent.</p></div></div><button type="button" data-close-task aria-label="Close">×</button></div><label>Task title<input id="taskTitle" required maxlength="80" placeholder="e.g. Review ecosystem campaign brief"></label><div class="form-row"><label>Owner<select id="taskOwner"><option>Alex Morgan</option><option>Maya Chen</option><option>Content Strategist</option><option>Community Guardian</option></select></label><label>Priority<select id="taskPriority"><option>Review</option><option>Urgent</option><option>Standard</option></select></label></div><label>Due date<input id="taskDate" type="date" required></label><div class="dialog-actions"><button type="button" data-close-task class="secondary-btn">Cancel</button><button type="submit" class="primary-btn" id="createTaskButton">Create task</button></div></form></dialog>
   <dialog id="contentDialog"><form id="contentForm"><div class="dialog-head"><div><span class="dialog-icon">✦</span><div><h2>Edit content</h2><p>Review the copy, channel, status, and publishing date.</p></div></div><button type="button" data-close-content aria-label="Close">×</button></div><label>Title<input id="contentTitle" required maxlength="120"></label><label>Copy<textarea id="contentCopy" required maxlength="1200" rows="7"></textarea></label><div class="form-row"><label>Channel<select id="contentChannel"><option>X thread</option><option>LinkedIn</option><option>Blog</option><option>Discord</option></select></label><label>Status<select id="contentStatus"><option>Draft</option><option>Review</option><option>Scheduled</option></select></label></div><label>Publish date<input id="contentDate" placeholder="e.g. Jul 22, 14:00"></label><div class="dialog-actions"><button type="button" data-close-content class="secondary-btn">Cancel</button><button type="submit" class="primary-btn">Save content</button></div></form></dialog>
   <dialog id="contentPreviewDialog"><div class="preview-dialog"><div class="dialog-head"><div><span class="dialog-icon">✦</span><div><h2 id="previewTitle">Content preview</h2><p id="previewMeta"></p></div></div><button type="button" data-close-preview aria-label="Close">×</button></div><div class="preview-copy" id="previewCopy"></div><div class="dialog-actions"><button type="button" data-close-preview class="primary-btn">Done</button></div></div></dialog>
+  <dialog id="customerHealthDialog" aria-labelledby="customerHealthTitle" aria-describedby="customerHealthContext">
+    <form id="customerHealthForm">
+      <div class="dialog-head">
+        <div><span class="dialog-icon" aria-hidden="true">♥</span><div><h2 id="customerHealthTitle">Update customer health</h2><p id="customerHealthContext"></p></div></div>
+        <button type="button" data-close-customer-health aria-label="Close">×</button>
+      </div>
+      <label>Health score<input id="customerHealthScore" type="number" inputmode="numeric" min="0" max="100" step="1" required aria-describedby="customerHealthGuide" autofocus></label>
+      <p id="customerHealthGuide">0–64 At risk · 65–79 Watch · 80–100 Healthy</p>
+      <p id="customerHealthPreview" role="status"></p>
+      <label>Reason for update (optional)<textarea id="customerHealthReason" rows="3" maxlength="240" placeholder="e.g. Weekly usage recovered after onboarding"></textarea></label>
+      <div class="dialog-actions">
+        <button type="button" data-close-customer-health class="secondary-btn">Cancel</button>
+        <button type="submit" class="primary-btn">Save health score</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="betaWelcomeDialog" class="beta-welcome onboarding-dialog" aria-labelledby="betaWelcomeTitle" aria-describedby="betaWelcomeDescription">
     <button type="button" class="onboarding-close" data-close-beta-guide aria-label="Close welcome">×</button>
     <div class="onboarding-intro" id="betaWelcomeIntro">
@@ -169,6 +185,6 @@
   </script>
   <script src="config.js?v=2"></script>
   <script src="cloud.js?v=5"></script>
-  <script src="app.js?v=17" onerror="window.WAVE_BOOT_ERROR='Wave could not download app.js. Check the deployment files and network connection.'"></script>
+  <script src="app.js?v=19" onerror="window.WAVE_BOOT_ERROR='Wave could not download app.js. Check the deployment files and network connection.'"></script>
 </body>
 </html>
