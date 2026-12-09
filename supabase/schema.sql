@@ -342,3 +342,83 @@ grant execute on function public.wave_next_reminder(text, timestamptz) to authen
 grant select, update on public.scheduled_jobs to service_role;
 grant select on public.workspace_members to service_role;
 grant insert on public.notifications to service_role;
+
+-- The shared document stores invoice drafts. Only this ledger determines approvals.
+create table if not exists public.finance_reviews (
+  workspace_id uuid not null references public.workspaces(id) on delete cascade,
+  invoice_id bigint not null,
+  evidence jsonb not null,
+  reviewer_ids uuid[] not null,
+  paid_at timestamptz,
+  primary key (workspace_id, invoice_id)
+);
+alter table public.finance_reviews enable row level security;
+drop policy if exists "Members can read finance reviews" on public.finance_reviews;
+create policy "Members can read finance reviews" on public.finance_reviews
+  for select to authenticated using ((select public.is_workspace_member(workspace_id)));
+revoke all on public.finance_reviews from public, anon, authenticated;
+grant select on public.finance_reviews to authenticated;
+
+create or replace function public.wave_review_invoice(
+  target_workspace uuid, target_invoice bigint, expected_evidence jsonb, record_payment boolean default false
+)
+returns public.finance_reviews
+language plpgsql security definer set search_path = '' as $$
+declare
+  actor uuid := auth.uid();
+  doc jsonb;
+  invoice jsonb;
+  invoice_evidence jsonb;
+  review public.finance_reviews;
+begin
+  if not public.has_workspace_role(target_workspace, array['Owner','Manager']) then
+    raise exception 'An owner or manager must review this invoice';
+  end if;
+
+  select payload into doc from public.workspace_documents
+    where workspace_id = target_workspace for update;
+  select item into invoice from jsonb_array_elements(doc -> 'invoices') as item
+    where item ->> 'id' = target_invoice::text;
+  if invoice is null or invoice ->> 'matchStatus' is distinct from 'Matched' then
+    raise exception 'Save and match the invoice evidence before approval';
+  end if;
+
+  invoice_evidence := jsonb_build_object(
+    'vendor', invoice -> 'vendor', 'amount', invoice -> 'amount', 'due', invoice -> 'due',
+    'reference', invoice -> 'reference', 'deliverable', invoice -> 'deliverable'
+  );
+  if invoice_evidence is distinct from expected_evidence then
+    raise exception 'Invoice details changed. Reload before reviewing';
+  end if;
+
+  select * into review from public.finance_reviews
+    where workspace_id = target_workspace and invoice_id = target_invoice;
+  if review.paid_at is not null or invoice ->> 'status' = 'Paid' then
+    raise exception 'Payment is already recorded';
+  end if;
+  if review.evidence is distinct from invoice_evidence then
+    review.reviewer_ids := array[]::uuid[];
+  end if;
+
+  if record_payment then
+    if cardinality(review.reviewer_ids) <> 2 then
+      raise exception 'Two distinct approvals are required before recording payment';
+    end if;
+    update public.finance_reviews set paid_at = statement_timestamp()
+      where workspace_id = target_workspace and invoice_id = target_invoice returning * into review;
+  elsif actor = any(review.reviewer_ids) then
+    raise exception 'You already approved this invoice. Ask another owner or manager';
+  elsif cardinality(review.reviewer_ids) >= 2 then
+    raise exception 'This invoice already has two approvals';
+  else
+    insert into public.finance_reviews(workspace_id, invoice_id, evidence, reviewer_ids)
+      values (target_workspace, target_invoice, invoice_evidence, array_append(review.reviewer_ids, actor))
+      on conflict (workspace_id, invoice_id) do update
+        set evidence = excluded.evidence, reviewer_ids = excluded.reviewer_ids
+      returning * into review;
+  end if;
+  return review;
+end;
+$$;
+revoke execute on function public.wave_review_invoice(uuid, bigint, jsonb, boolean) from public, anon;
+grant execute on function public.wave_review_invoice(uuid, bigint, jsonb, boolean) to authenticated;

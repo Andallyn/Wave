@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=14">
+  <link rel="stylesheet" href="styles.css?v=16">
 </head>
 <body>
   <div class="app-shell">
@@ -110,6 +110,22 @@
     <div class="dialog-actions"><button type="button" class="secondary-btn" data-close-calendar-edit>Cancel</button><button type="submit" class="primary-btn">Save date</button></div>
   </form></dialog>
   <dialog id="contentPreviewDialog"><div class="preview-dialog"><div class="dialog-head"><div><span class="dialog-icon">✦</span><div><h2 id="previewTitle">Content preview</h2><p id="previewMeta"></p></div></div><button type="button" data-close-preview aria-label="Close">×</button></div><div class="preview-copy" id="previewCopy"></div><div class="dialog-actions"><button type="button" data-close-preview class="primary-btn">Done</button></div></div></dialog>
+  <dialog id="customerHealthDialog" aria-labelledby="customerHealthTitle" aria-describedby="customerHealthContext">
+    <form id="customerHealthForm">
+      <div class="dialog-head">
+        <div><span class="dialog-icon" aria-hidden="true">♥</span><div><h2 id="customerHealthTitle">Update customer health</h2><p id="customerHealthContext"></p></div></div>
+        <button type="button" data-close-customer-health aria-label="Close">×</button>
+      </div>
+      <label>Health score<input id="customerHealthScore" type="number" inputmode="numeric" min="0" max="100" step="1" required aria-describedby="customerHealthGuide" autofocus></label>
+      <p id="customerHealthGuide">0–64 At risk · 65–79 Watch · 80–100 Healthy</p>
+      <p id="customerHealthPreview" role="status"></p>
+      <label>Reason for update (optional)<textarea id="customerHealthReason" rows="3" maxlength="240" placeholder="e.g. Weekly usage recovered after onboarding"></textarea></label>
+      <div class="dialog-actions">
+        <button type="button" data-close-customer-health class="secondary-btn">Cancel</button>
+        <button type="submit" class="primary-btn">Save health score</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="betaWelcomeDialog" class="beta-welcome onboarding-dialog" aria-labelledby="betaWelcomeTitle" aria-describedby="betaWelcomeDescription">
     <button type="button" class="onboarding-close" data-close-beta-guide aria-label="Close welcome">×</button>
     <div class="onboarding-intro" id="betaWelcomeIntro">
@@ -174,7 +190,7 @@
     });
   </script>
   <script src="config.js?v=2"></script>
-  <script src="cloud.js?v=4"></script>
-  <script src="app.js?v=15" onerror="window.WAVE_BOOT_ERROR='Wave could not download app.js. Check the deployment files and network connection.'"></script>
+  <script src="cloud.js?v=5"></script>
+  <script src="app.js?v=19" onerror="window.WAVE_BOOT_ERROR='Wave could not download app.js. Check the deployment files and network connection.'"></script>
 </body>
 </html>

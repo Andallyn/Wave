@@ -56,7 +56,7 @@ const defaults = {
   ],
   invoices: [
     { id: 601, vendor: 'Northstar Design', amount: 3200, due: 'Jul 19', status: 'Needs approval', deliverable: 'Mainnet launch creative', approvalCount: 0, matchStatus: 'Matched', reference: 'INV-2407', submittedBy: 'Alex Morgan' },
-    { id: 602, vendor: 'Commons Guild', amount: 1800, due: 'Jul 24', status: 'Ready to pay', deliverable: 'Community workshop series', approvalCount: 2, matchStatus: 'Matched', reference: 'INV-2411', submittedBy: 'Maya Chen' },
+    { id: 602, vendor: 'Commons Guild', amount: 1800, due: 'Jul 24', status: 'Needs approval', deliverable: 'Community workshop series', approvalCount: 0, matchStatus: 'Matched', reference: 'INV-2411', submittedBy: 'Maya Chen' },
     { id: 603, vendor: 'Maya Chen', amount: 2400, due: 'Jul 28', status: 'Draft', deliverable: 'July content production', approvalCount: 0, matchStatus: 'Needs evidence', reference: 'INV-2415', submittedBy: 'Finance Operations' }
   ],
   campaigns: [
@@ -173,7 +173,10 @@ function hydrateWorkspace(saved) {
   });
   workspace.invoices = workspace.invoices.map((invoice) => {
     const seed = defaults.invoices.find((item) => item.id === invoice.id) || {};
-    return { ...clone(seed), ...invoice, approvalCount: Number.isFinite(invoice.approvalCount) ? invoice.approvalCount : (seed.approvalCount || 0), matchStatus: invoice.matchStatus || seed.matchStatus || 'Needs evidence' };
+    const merged = { ...clone(seed), ...invoice, matchStatus: invoice.matchStatus || seed.matchStatus || 'Needs evidence' };
+    const shared = Object.hasOwn(workspace, 'financeReviews');
+    const review = shared ? workspace.financeReviews?.find((row) => Number(row.invoice_id) === merged.id) : merged.demoReview;
+    return invoiceReviewView(merged, review);
   });
   workspace.leads = workspace.leads.map((lead) => {
     const seed = defaults.leads.find((item) => item.id === lead.id) || {};
@@ -223,7 +226,7 @@ document.addEventListener('click', (event) => {
   event.preventDefault(); event.stopImmediatePropagation(); toast(`${role || 'Viewer'} access is read-only for this action.`);
 }, true);
 document.addEventListener('submit', (event) => {
-  const protectedForms = ['taskForm', 'contentForm', 'brandMemoryForm', 'workspaceForm', 'inviteMemberForm', 'scheduleForm', 'goalForm', 'automationForm', 'customerForm', 'invoiceForm'];
+  const protectedForms = ['taskForm', 'contentForm', 'brandMemoryForm', 'workspaceForm', 'inviteMemberForm', 'scheduleForm', 'goalForm', 'automationForm', 'customerForm', 'customerHealthForm', 'invoiceForm'];
   if (!protectedForms.includes(event.target.id) || can('work.manage')) return;
   event.preventDefault(); event.stopImmediatePropagation(); toast(`${currentMember()?.role || 'Viewer'} access cannot submit workspace changes.`);
 }, true);
@@ -248,10 +251,12 @@ let calendarEditReference = '';
 let currentAutomationFilter = 'All';
 let currentCustomerFilter = 'All';
 let currentCustomerId = null;
+let editingCustomerHealth = null;
 let currentFinanceFilter = 'All';
 let currentLeadFilter = 'All';
 let currentLeadId = null;
 let currentInvoiceId = null;
+let demoInvoiceReviewer = 'Alex Morgan';
 let briefingRefreshedAt = 'just now';
 let analyticsRefreshedAt = 'just now';
 const homeMarkup = document.querySelector('#pageContent').innerHTML;
@@ -275,6 +280,85 @@ function escapeHtml(value) {
   const div = document.createElement('div');
   div.textContent = value;
   return div.innerHTML.replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
+
+function invoiceEvidence(invoice) {
+  return Object.fromEntries(['vendor', 'amount', 'due', 'reference', 'deliverable'].map((key) => [key, invoice[key] ?? null]));
+}
+
+function invoiceReviewView(invoice, review) {
+  const evidence = invoiceEvidence(invoice);
+  const evidenceMatches = review?.evidence && Object.keys(evidence).every((key) => evidence[key] === review.evidence[key]);
+  const reviewerIds = evidenceMatches ? [...new Set(review.reviewer_ids)] : [];
+  const approvalCount = reviewerIds.length;
+  const status = review?.paid_at || invoice.status === 'Paid' ? 'Paid'
+    : invoice.matchStatus !== 'Matched' ? 'Draft'
+    : approvalCount >= 2 ? 'Ready to pay'
+    : approvalCount === 1 ? 'Awaiting second approval' : 'Needs approval';
+  return { ...invoice, reviewerIds, approvalCount, status };
+}
+
+function canReviewInvoice(invoice) {
+  const reviewer = window.WaveCloud?.workspaceId() ? currentMember()?.id : demoInvoiceReviewer;
+  return can('work.manage') && invoice.matchStatus === 'Matched' && invoice.status !== 'Paid'
+    && (window.WaveCloud?.workspaceId() ? Array.isArray(state.financeReviews) : !cloudStatus.authenticated)
+    && !invoice.reviewerIds?.includes(reviewer);
+}
+
+function invoiceApprovalHint(invoice) {
+  if (window.WaveCloud?.workspaceId() && !Array.isArray(state.financeReviews)) return 'Approvals are waiting for the database update.';
+  if (cloudStatus.authenticated && !window.WaveCloud?.workspaceId()) return 'Set up a shared workspace to record approvals.';
+  if (invoice.status === 'Paid') return 'This invoice is marked paid.';
+  if (invoice.status === 'Ready to pay') return 'Two distinct reviewers approved this invoice.';
+  if (invoice.matchStatus !== 'Matched') return 'Match the evidence before requesting approval.';
+  if (invoice.approvalCount === 1 && !canReviewInvoice(invoice)) return 'One approval recorded. A different reviewer must approve next.';
+  return 'Two distinct reviewers must approve this invoice.';
+}
+
+function invoiceReviewerNames(invoice) {
+  return invoice.reviewerIds.map((id) => {
+    if (!window.WaveCloud?.workspaceId()) return id;
+    return state.members.find((member) => member.id === id)?.name || 'Workspace reviewer';
+  }).join(', ');
+}
+
+async function reviewInvoice(invoice, recordPayment, button) {
+  if (!invoice || !can('work.manage') || invoice.matchStatus !== 'Matched' || invoice.status === 'Paid') return;
+  if (!recordPayment && !canReviewInvoice(invoice)) return;
+  if (!window.WaveCloud?.workspaceId() && cloudStatus.authenticated) return;
+  if (button.disabled) return;
+  if (recordPayment && (invoice.approvalCount !== 2 || !window.confirm('Record that this invoice has already been paid outside Wave?'))) return;
+  const evidence = invoiceEvidence(invoice);
+  const shared = Boolean(window.WaveCloud?.workspaceId());
+  button.disabled = true;
+  try {
+    let review;
+    if (shared) {
+      review = await window.WaveCloud.reviewInvoice(invoice.id, evidence, recordPayment);
+    } else {
+      const reviewers = invoice.reviewerIds || [];
+      if (!recordPayment && (reviewers.includes(demoInvoiceReviewer) || reviewers.length >= 2)) return;
+      review = { evidence, reviewer_ids: recordPayment ? reviewers : [...reviewers, demoInvoiceReviewer], paid_at: recordPayment ? new Date().toISOString() : null };
+      invoice.demoReview = review;
+    }
+    Object.assign(invoice, invoiceReviewView(invoice, review));
+    if (shared) {
+      state.financeReviews = state.financeReviews.filter((row) => Number(row.invoice_id) !== invoice.id);
+      state.financeReviews.push(review);
+    }
+    if (!shared) {
+      recordActivity('$', `${recordPayment ? 'Recorded payment for' : 'Recorded invoice approval for'} ${invoice.vendor}`, {
+        actor: demoInvoiceReviewer, module: 'Finance', category: 'Decision',
+        evidence: `${invoice.approvalCount}/2 approvals · ${money(invoice.amount)} · ${invoice.reference || 'Invoice'}`
+      });
+    }
+    navigate('Finance');
+    toast(recordPayment ? 'Payment recorded in Wave.' : invoice.approvalCount === 2
+      ? 'Dual approval complete. Invoice is ready to pay outside Wave.'
+      : 'First approval recorded. A different reviewer must approve next.');
+  } catch (error) {
+    toast(error.message || 'Could not save the invoice review.');
+  } finally { button.disabled = false; }
 }
 
 function toast(message) {
@@ -438,11 +522,12 @@ const views = {
       </section>` : emptyState('◎', 'No campaigns yet', 'Create a campaign workspace to connect your operating data.')}`;
   },
   Approvals() {
-    const visible = currentApprovalFilter === 'All' ? state.approvals : state.approvals.filter((item) => item.status === currentApprovalFilter);
-    const pending = state.approvals.filter((item) => item.status === 'Pending').length;
+    const approvals = state.approvals.map(approvalInboxItem);
+    const visible = currentApprovalFilter === 'All' ? approvals : approvals.filter((item) => item.status === currentApprovalFilter);
+    const pending = approvals.filter((item) => item.status === 'Pending').length;
     return `${pageHeader('Approval Inbox', 'Review high-impact agent actions with evidence, risk context, and an auditable decision.')}
-      ${summaryCards([{ icon: '⌾', value: pending, label: 'Waiting for decision', color: 'amber' }, { icon: '✓', value: state.approvals.filter((item) => item.status === 'Approved').length, label: 'Approved' }, { icon: '!', value: state.approvals.filter((item) => item.risk === 'Dual approval' && item.status === 'Pending').length, label: 'Dual approval', color: 'blue' }])}
-      <section class="module-card"><div class="module-toolbar"><div class="segmented" id="approvalFilters"><button class="${currentApprovalFilter === 'Pending' ? 'active' : ''}" data-approval-filter="Pending">Pending</button><button class="${currentApprovalFilter === 'Approved' ? 'active' : ''}" data-approval-filter="Approved">Approved</button><button class="${currentApprovalFilter === 'Rejected' ? 'active' : ''}" data-approval-filter="Rejected">Rejected</button><button class="${currentApprovalFilter === 'All' ? 'active' : ''}" data-approval-filter="All">All</button></div><span class="safe-chip">Human decision required</span></div><div class="approval-list">${visible.map((item) => `<article class="approval-row"><span class="module-symbol ${item.type === 'Finance' ? 'blue' : item.type === 'Community' ? 'amber' : item.type === 'Content' ? 'purple' : 'mint'}">${item.type[0]}</span><div class="approval-main"><div><h3>${escapeHtml(item.title)}</h3><em class="status-pill ${item.status.toLowerCase()}">${item.status}</em></div><p>${escapeHtml(item.evidence)}</p><small>${escapeHtml(item.owner)} · ${escapeHtml(item.type)} · Due ${escapeHtml(item.due)}</small><span class="risk-note">Risk: ${escapeHtml(item.risk)}</span>${item.decision ? `<span class="decision-note">${escapeHtml(item.decision)}</span>` : ''}</div>${item.status === 'Pending' ? `<div class="approval-actions"><button class="secondary-btn" data-reject-approval="${item.id}">Reject</button><button class="approve-btn" data-approve-action="${item.id}">Approve</button></div>` : `<time>${escapeHtml(item.decidedAt || 'Recorded')}</time>`}</article>`).join('') || emptyState('✓', 'Nothing here', 'No approval decisions match this filter.')}</div></section>`;
+      ${summaryCards([{ icon: '⌾', value: pending, label: 'Waiting for decision', color: 'amber' }, { icon: '✓', value: approvals.filter((item) => item.status === 'Approved').length, label: 'Approved' }, { icon: '!', value: approvals.filter((item) => item.risk === 'Dual approval' && item.status === 'Pending').length, label: 'Dual approval', color: 'blue' }])}
+      <section class="module-card"><div class="module-toolbar"><div class="segmented" id="approvalFilters"><button class="${currentApprovalFilter === 'Pending' ? 'active' : ''}" data-approval-filter="Pending">Pending</button><button class="${currentApprovalFilter === 'Approved' ? 'active' : ''}" data-approval-filter="Approved">Approved</button><button class="${currentApprovalFilter === 'Rejected' ? 'active' : ''}" data-approval-filter="Rejected">Rejected</button><button class="${currentApprovalFilter === 'All' ? 'active' : ''}" data-approval-filter="All">All</button></div><span class="safe-chip">Human decision required</span></div><div class="approval-list">${visible.map((item) => `<article class="approval-row"><span class="module-symbol ${item.type === 'Finance' ? 'blue' : item.type === 'Community' ? 'amber' : item.type === 'Content' ? 'purple' : 'mint'}">${item.type[0]}</span><div class="approval-main"><div><h3>${escapeHtml(item.title)}</h3><em class="status-pill ${item.status.toLowerCase()}">${item.status}</em></div><p>${escapeHtml(item.evidence)}</p><small>${escapeHtml(item.owner)} · ${escapeHtml(item.type)} · Due ${escapeHtml(item.due)}</small><span class="risk-note">Risk: ${escapeHtml(item.risk)}</span>${item.decision ? `<span class="decision-note">${escapeHtml(item.decision)}</span>` : ''}</div>${item.type === 'Finance' ? `<div class="approval-actions"><button class="secondary-btn" data-review-finance="${item.targetId}">Review in Finance</button></div>` : item.status === 'Pending' ? `<div class="approval-actions"><button class="secondary-btn" data-reject-approval="${item.id}">Reject</button><button class="approve-btn" data-approve-action="${item.id}">Approve</button></div>` : `<time>${escapeHtml(item.decidedAt || 'Recorded')}</time>`}</article>`).join('') || emptyState('✓', 'Nothing here', 'No approval decisions match this filter.')}</div></section>`;
   },
   Tasks() {
     return `${pageHeader('Work queue', 'Plan, assign, and approve work across your human and agent team.', '<button class="primary-btn" data-open-task>＋ New task</button>')}
@@ -479,20 +564,27 @@ const views = {
       <section class="event-grid">${state.events.map((event) => `<article class="module-card event-card"><div class="event-score"><span>${event.match}%</span><small>match</small></div><span class="event-date">${event.date}</span><h3>${event.name}</h3><p>⌖ ${event.location}</p><div class="match-reasons"><span>Builder audience</span><span>Partnership potential</span></div><footer><small>${event.deadline}</small><button class="${event.saved ? 'saved-btn' : 'secondary-btn'}" data-save-event="${event.id}">${event.saved ? '✓ Saved' : '＋ Save'}</button></footer></article>`).join('')}</section>`;
   },
   Customers() {
-    if (!currentCustomerId && state.customers.length) currentCustomerId = state.customers[0].id; const visible = currentCustomerFilter === 'All' ? state.customers : state.customers.filter((customer) => customer.health === currentCustomerFilter); const customer = state.customers.find((item) => item.id === currentCustomerId) || visible[0] || state.customers[0]; const milestones = customer?.milestones || []; const interactions = customer?.interactions || []; const planProgress = milestones.length ? Math.round(milestones.filter((item) => item.done).length / milestones.length * 100) : 0; const average = Math.round(state.customers.reduce((sum, item) => sum + item.score, 0) / state.customers.length);
+    const visible = currentCustomerFilter === 'All' ? state.customers : state.customers.filter((customer) => customer.health === currentCustomerFilter);
+    const customer = visible.find((item) => item.id === currentCustomerId) || visible[0];
+    const milestones = customer?.milestones || [];
+    const interactions = customer?.interactions || [];
+    const planProgress = milestones.length ? Math.round(milestones.filter((item) => item.done).length / milestones.length * 100) : 0;
+    const average = state.customers.length ? Math.round(state.customers.reduce((sum, item) => sum + item.score, 0) / state.customers.length) : '—';
     return `${pageHeader('Customer Success', 'Turn health signals into accountable success plans, interventions, and expansion.', '<button class="primary-btn" id="syncCustomers">↻ Sync health data</button>')}
       ${summaryCards([{ icon: '♥', value: average, label: 'Average health' }, { icon: '!', value: state.customers.filter((item) => item.health === 'At risk').length, label: 'At-risk accounts', color: 'amber' }, { icon: '$', value: money(state.customers.reduce((sum, item) => sum + (item.value || 0), 0)), label: 'Managed value', color: 'blue' }, { icon: '✓', value: state.customers.filter((item) => item.health === 'Healthy').length, label: 'Healthy accounts', color: 'purple' }])}
       <section class="customer-toolbar module-card"><div class="segmented">${['All', 'Healthy', 'Watch', 'At risk'].map((filter) => `<button class="${currentCustomerFilter === filter ? 'active' : ''}" data-customer-filter="${filter}">${filter}</button>`).join('')}</div><small>Health combines usage, support, engagement, and relationship signals.</small></section>
       <section class="customer-workspace"><aside class="module-card customer-list"><div class="module-card-head"><div><h3>Accounts</h3><p>Select an account to inspect its success plan.</p></div></div>${visible.map((item) => `<button class="customer-select ${customer?.id === item.id ? 'active' : ''}" data-select-customer="${item.id}"><i class="company-avatar">${item.name[0]}</i><span><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.owner || 'Unassigned')} · Renewal ${escapeHtml(item.renewal || 'Not set')}</small></span><em class="health ${item.health.toLowerCase().replace(' ', '-')}">${item.score} · ${item.health}</em></button>`).join('') || emptyState('♙', 'No accounts match', 'Choose another health filter.')}</aside>
-      ${customer ? `<div class="customer-detail"><article class="module-card customer-profile"><header><div><p class="eyebrow">CUSTOMER SUCCESS PLAN</p><h2>${escapeHtml(customer.name)}</h2><p>${escapeHtml(customer.reason)}</p></div><div><strong>${customer.score}</strong><small>Health score</small></div></header><div class="customer-facts"><span><small>Owner</small><b>${escapeHtml(customer.owner || 'Unassigned')}</b></span><span><small>Renewal</small><b>${escapeHtml(customer.renewal || 'Not set')}</b></span><span><small>Value</small><b>${money(customer.value || 0)}</b></span><span><small>Trend</small><b class="${customer.trend > 0 ? 'positive-text' : 'negative-text'}">${customer.trend > 0 ? '+' : ''}${customer.trend}</b></span></div><div class="customer-profile-actions"><button class="primary-btn" data-customer-task="${customer.id}">Create task · ${escapeHtml(customer.action)}</button><button class="secondary-btn" data-update-customer-health="${customer.id}">Update health</button><button class="secondary-btn" data-add-customer-note="${customer.id}">＋ Add note</button></div></article><div class="customer-detail-grid"><article class="module-card"><div class="module-card-head"><div><h3>Success milestones</h3><p>${planProgress}% complete</p></div><strong>${milestones.filter((item) => item.done).length}/${milestones.length}</strong></div><div class="success-plan">${milestones.map((milestone, index) => `<button class="success-milestone ${milestone.done ? 'done' : ''}" data-customer-milestone="${customer.id}:${index}"><span>${milestone.done ? '✓' : ''}</span><b>${escapeHtml(milestone.title)}</b></button>`).join('') || emptyState('✓', 'No milestones yet', 'Add a note to capture the next success outcome.')}</div></article><article class="module-card"><div class="module-card-head"><div><h3>Interaction history</h3><p>Relationship context shared across the team.</p></div></div><div class="interaction-list">${interactions.map((entry) => `<div><span class="avatar">${entry.author.split(' ').map((part) => part[0]).join('').slice(0, 2)}</span><p><b>${escapeHtml(entry.note)}</b><small>${escapeHtml(entry.author)} · ${escapeHtml(entry.time)}</small></p></div>`).join('') || emptyState('♙', 'No interactions', 'Add the first customer note.')}</div></article></div></div>` : ''}</section>`;
+      ${customer ? `<div class="customer-detail"><article class="module-card customer-profile"><header><div><p class="eyebrow">CUSTOMER SUCCESS PLAN</p><h2>${escapeHtml(customer.name)}</h2><p>${escapeHtml(customer.healthUpdate ? (customer.healthUpdate.reason || "Score updated manually.") : customer.reason)}</p></div><div><strong>${customer.score}</strong><small>Health score · ${escapeHtml(customer.health)}</small></div></header><div class="customer-facts"><span><small>Owner</small><b>${escapeHtml(customer.owner || 'Unassigned')}</b></span><span><small>Renewal</small><b>${escapeHtml(customer.renewal || 'Not set')}</b></span><span><small>Value</small><b>${money(customer.value || 0)}</b></span><span><small>Trend</small><b class="${customer.trend > 0 ? 'positive-text' : 'negative-text'}">${customer.trend > 0 ? '+' : ''}${customer.trend}</b></span></div><div class="customer-profile-actions"><button class="primary-btn" data-customer-task="${customer.id}">Create task · ${escapeHtml(customer.action)}</button><button class="secondary-btn" data-update-customer-health="${customer.id}" ${can('work.manage') ? '' : 'disabled'}>Update health</button><button class="secondary-btn" data-add-customer-note="${customer.id}">＋ Add note</button></div></article><div class="customer-detail-grid"><article class="module-card"><div class="module-card-head"><div><h3>Success milestones</h3><p>${planProgress}% complete</p></div><strong>${milestones.filter((item) => item.done).length}/${milestones.length}</strong></div><div class="success-plan">${milestones.map((milestone, index) => `<button class="success-milestone ${milestone.done ? 'done' : ''}" data-customer-milestone="${customer.id}:${index}"><span>${milestone.done ? '✓' : ''}</span><b>${escapeHtml(milestone.title)}</b></button>`).join('') || emptyState('✓', 'No milestones yet', 'Add a note to capture the next success outcome.')}</div></article><article class="module-card"><div class="module-card-head"><div><h3>Interaction history</h3><p>Relationship context shared across the team.</p></div></div><div class="interaction-list">${interactions.map((entry) => `<div><span class="avatar">${entry.author.split(' ').map((part) => part[0]).join('').slice(0, 2)}</span><p><b>${escapeHtml(entry.note)}</b><small>${escapeHtml(entry.author)} · ${escapeHtml(entry.time)}</small></p></div>`).join('') || emptyState('♙', 'No interactions', 'Add the first customer note.')}</div></article></div></div>` : ''}</section>`;
   },
   Finance() {
     if (!currentInvoiceId && state.invoices.length) currentInvoiceId = state.invoices[0].id; const visible = currentFinanceFilter === 'All' ? state.invoices : state.invoices.filter((invoice) => invoice.status === currentFinanceFilter); const selected = state.invoices.find((invoice) => invoice.id === currentInvoiceId) || visible[0] || state.invoices[0]; const outstanding = state.invoices.filter((invoice) => invoice.status !== 'Paid').reduce((sum, invoice) => sum + invoice.amount, 0); const ready = state.invoices.filter((invoice) => invoice.status === 'Ready to pay').reduce((sum, invoice) => sum + invoice.amount, 0);
-    return `${pageHeader('Finance Operations', 'Track obligations, evidence, approvals, and payment instructions—without Wave holding funds.', '<button class="primary-btn" id="uploadInvoice">＋ Add invoice</button>')}
+    const demo = !cloudStatus.authenticated && !window.WaveCloud?.workspaceId();
+    return `${pageHeader('Finance Operations', 'Match invoice evidence, collect two approvals, and record external payments.', '<button class="primary-btn" id="uploadInvoice">＋ Add invoice</button>')}
+      ${demo ? `<div class="beta-notice finance-demo-notice"><b>Finance demo</b><label for="demoInvoiceReviewer">Simulate a different reviewer</label> <select id="demoInvoiceReviewer"><option${demoInvoiceReviewer === 'Alex Morgan' ? ' selected' : ''}>Alex Morgan</option><option${demoInvoiceReviewer === 'Maya Chen' ? ' selected' : ''}>Maya Chen</option></select></div>` : ''}
       ${summaryCards([{ icon: '$', value: money(outstanding), label: 'Outstanding' }, { icon: '!', value: state.invoices.filter((invoice) => ['Needs approval', 'Awaiting second approval'].includes(invoice.status)).length, label: 'Awaiting approval', color: 'amber' }, { icon: '✓', value: money(ready), label: 'Ready to pay', color: 'blue' }, { icon: '⌾', value: state.invoices.filter((invoice) => (invoice.matchStatus || 'Matched') === 'Matched').length + '/' + state.invoices.length, label: 'Evidence matched', color: 'purple' }])}
       <section class="finance-toolbar module-card"><div class="segmented">${['All', 'Draft', 'Needs approval', 'Awaiting second approval', 'Ready to pay', 'Paid'].map((filter) => `<button class="${currentFinanceFilter === filter ? 'active' : ''}" data-finance-filter="${filter}">${filter}</button>`).join('')}</div><span class="safe-chip">⌾ Dual approval enabled</span></section>
-      <section class="finance-workspace"><article class="module-card invoice-card"><div class="module-card-head"><div><h3>Invoice queue</h3><p>Every instruction remains human-approved and evidence-linked.</p></div></div><div class="table-head finance-head"><span>Vendor</span><span>Deliverable</span><span>Amount</span><span>Status</span><span>Action</span></div>${visible.map((invoice) => `<div class="table-row finance-row ${selected?.id === invoice.id ? 'active' : ''}"><span><i class="company-avatar">${invoice.vendor[0]}</i><b>${escapeHtml(invoice.vendor)}</b></span><span>${escapeHtml(invoice.deliverable)}<small>${escapeHtml(invoice.reference || 'No reference')} · Due ${escapeHtml(invoice.due)}</small></span><span><b>${money(invoice.amount)}</b></span><span><em class="status-pill ${invoice.status.toLowerCase().replaceAll(' ', '-')}">${escapeHtml(invoice.status)}</em></span><span class="finance-row-actions"><button class="secondary-btn compact" data-select-invoice="${invoice.id}">Select</button>${invoice.matchStatus !== 'Matched' ? `<button class="text-btn" data-match-invoice="${invoice.id}">Match evidence</button>` : ''}${['Needs approval', 'Awaiting second approval'].includes(invoice.status) ? `<button class="text-btn" data-approve-invoice="${invoice.id}">Approve</button>` : ''}</span></div>`).join('') || emptyState('$', 'No invoices match', 'Choose another status or add a new invoice.')}</article>
-      ${selected ? `<aside class="module-card invoice-detail"><div class="module-card-head"><div><h3>${escapeHtml(selected.vendor)}</h3><p>${escapeHtml(selected.reference || 'No invoice reference')}</p></div><strong>${money(selected.amount)}</strong></div><dl><div><dt>Deliverable</dt><dd>${escapeHtml(selected.deliverable)}</dd></div><div><dt>Due date</dt><dd>${escapeHtml(selected.due)}</dd></div><div><dt>Submitted by</dt><dd>${escapeHtml(selected.submittedBy || 'Workspace member')}</dd></div><div><dt>Evidence match</dt><dd><em class="status-pill ${selected.matchStatus === 'Matched' ? 'scheduled' : 'needs'}">${escapeHtml(selected.matchStatus || 'Needs evidence')}</em></dd></div><div><dt>Approvals</dt><dd>${selected.approvalCount || 0} / 2</dd></div><div><dt>Payment status</dt><dd>${escapeHtml(selected.status)}</dd></div></dl><div class="invoice-approval-track"><i style="width:${Math.min(100, ((selected.approvalCount || 0) / 2) * 100)}%"></i></div><p class="finance-boundary">Wave prepares and records payment instructions. Your connected payment provider executes them after authorized approval.</p><div class="invoice-detail-actions">${selected.matchStatus !== 'Matched' ? `<button class="secondary-btn" data-match-invoice="${selected.id}">Match evidence</button>` : ''}${['Needs approval', 'Awaiting second approval'].includes(selected.status) ? `<button class="primary-btn" data-approve-invoice="${selected.id}">Record approval</button>` : ''}${selected.status === 'Ready to pay' ? `<button class="primary-btn" data-payment-instruction="${selected.id}">Send payment instruction</button>` : ''}</div></aside>` : ''}</section>`;
+      <section class="finance-workspace"><article class="module-card invoice-card"><div class="module-card-head"><div><h3>Invoice queue</h3><p>Match each invoice to its deliverable before collecting approvals.</p></div></div><div class="table-head finance-head"><span>Vendor</span><span>Deliverable</span><span>Amount</span><span>Status</span><span>Action</span></div>${visible.map((invoice) => `<div class="table-row finance-row ${selected?.id === invoice.id ? 'active' : ''}"><span><i class="company-avatar">${invoice.vendor[0]}</i><b>${escapeHtml(invoice.vendor)}</b></span><span>${escapeHtml(invoice.deliverable)}<small>${escapeHtml(invoice.reference || 'No reference')} · Due ${escapeHtml(invoice.due)}</small></span><span><b>${money(invoice.amount)}</b></span><span><em class="status-pill ${invoice.status.toLowerCase().replaceAll(' ', '-')}">${escapeHtml(invoice.status)}</em></span><span class="finance-row-actions"><button class="secondary-btn compact" data-select-invoice="${invoice.id}">Select</button>${invoice.matchStatus !== 'Matched' ? `<button class="text-btn" data-match-invoice="${invoice.id}">Match evidence</button>` : ''}${['Needs approval', 'Awaiting second approval'].includes(invoice.status) && canReviewInvoice(invoice) ? `<button class="text-btn" data-approve-invoice="${invoice.id}">Approve</button>` : ''}</span></div>`).join('') || emptyState('$', 'No invoices match', 'Choose another status or add a new invoice.')}</article>
+      ${selected ? `<aside class="module-card invoice-detail"><div class="module-card-head"><div><h3>${escapeHtml(selected.vendor)}</h3><p>${escapeHtml(selected.reference || 'No invoice reference')}</p></div><strong>${money(selected.amount)}</strong></div><dl><div><dt>Deliverable</dt><dd>${escapeHtml(selected.deliverable)}</dd></div><div><dt>Due date</dt><dd>${escapeHtml(selected.due)}</dd></div><div><dt>Submitted by</dt><dd>${escapeHtml(selected.submittedBy || 'Workspace member')}</dd></div><div><dt>Evidence match</dt><dd><em class="status-pill ${selected.matchStatus === 'Matched' ? 'scheduled' : 'needs'}">${escapeHtml(selected.matchStatus || 'Needs evidence')}</em></dd></div><div><dt>Approvals</dt><dd>${selected.approvalCount} / 2${selected.reviewerIds.length ? `<small>${escapeHtml(invoiceReviewerNames(selected))}</small>` : ''}</dd></div><div><dt>Payment status</dt><dd>${escapeHtml(selected.status)}</dd></div></dl><div class="invoice-approval-track"><i style="width:${Math.min(100, ((selected.approvalCount || 0) / 2) * 100)}%"></i></div><p class="finance-boundary">${invoiceApprovalHint(selected)} Wave records payments made outside the app.</p><div class="invoice-detail-actions">${selected.matchStatus !== 'Matched' ? `<button class="secondary-btn" data-match-invoice="${selected.id}">Match evidence</button>` : ''}${['Needs approval', 'Awaiting second approval'].includes(selected.status) && canReviewInvoice(selected) ? `<button class="primary-btn" data-approve-invoice="${selected.id}">Record approval</button>` : ''}${selected.status === 'Ready to pay' && can('work.manage') ? `<button class="primary-btn" data-payment-instruction="${selected.id}">Record external payment</button>` : ''}</div></aside>` : ''}</section>`;
   },
   'Audit Trail'() {
     const query = currentAuditQuery.toLowerCase();
@@ -526,7 +618,7 @@ const views = {
     if (currentSettingsTab === 'Agents') body = `<article class="module-card settings-main"><div class="module-card-head"><div><h3>Agent controls</h3><p>Pause specialists and review their current operating boundary.</p></div></div><div id="agentList"></div><div class="settings-section"><h3>Approval policy</h3><div class="policy-row"><span><b>External publishing</b><small>Content always requires a human reviewer.</small></span><strong>Required</strong></div><div class="policy-row"><span><b>First partner outreach</b><small>New contacts cannot be messaged autonomously.</small></span><strong>Required</strong></div><div class="policy-row"><span><b>Payment instructions</b><small>Requires two authorized reviewers.</small></span><strong>Dual approval</strong></div></div><button class="reset-btn" id="resetDemo">Reset demo workspace</button></article>`;
     if (currentSettingsTab === 'Brand memory') body = `<article class="module-card settings-main"><div class="module-card-head"><div><h3>Brand memory</h3><p>The shared context Wave uses when generating content and recommendations.</p></div><span class="live-chip"><i></i>Used by agents</span></div><form id="brandMemoryForm" class="brand-form"><label>Brand name<input name="name" value="${escapeHtml(state.brandProfile.name)}" required ${can('brand.manage') ? '' : 'disabled'}></label><label>Website<input name="website" type="url" value="${escapeHtml(state.brandProfile.website || '')}" ${can('brand.manage') ? '' : 'disabled'}></label><label>Voice and tone<textarea name="voice" rows="3" required ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.voice)}</textarea></label><label>Primary audience<textarea name="audience" rows="3" required ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.audience)}</textarea></label><label>Core promise<textarea name="promise" rows="3" required ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.promise)}</textarea></label><label>Business objectives<textarea name="objectives" rows="3" ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.objectives || '')}</textarea></label><label>Words and claims to avoid<textarea name="avoid" rows="3" ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.avoid)}</textarea></label><label>Preferred language<textarea name="terms" rows="3" ${can('brand.manage') ? '' : 'disabled'}>${escapeHtml(state.brandProfile.terms)}</textarea></label><fieldset><legend>Primary channels</legend><div class="channel-options">${['LinkedIn', 'X', 'Discord', 'Telegram'].map((channel) => `<label><input type="checkbox" name="channels" value="${channel}" ${state.brandProfile.channels?.includes(channel) ? 'checked' : ''} ${can('brand.manage') ? '' : 'disabled'}>${channel}</label>`).join('')}</div></fieldset><div class="brand-memory-foot"><small>Changes are recorded in Audit Trail and apply to future generated drafts.</small><button class="primary-btn" type="submit" ${can('brand.manage') ? '' : 'disabled'}>Save brand memory</button></div></form></article>`;
     if (currentSettingsTab === 'Members & roles') body = `<article class="module-card settings-main"><div class="module-card-head"><div><h3>${escapeHtml(state.workspace.name)} team</h3><p>Invite collaborators and enforce responsibility with workspace roles.</p></div><span class="safe-chip">${state.members.length} members</span></div><form id="workspaceForm" class="workspace-form"><label>Workspace name<input name="name" value="${escapeHtml(state.workspace.name)}" required ${can('workspace.manage') ? '' : 'disabled'}></label><label>Workspace type<select name="type" ${can('workspace.manage') ? '' : 'disabled'}>${['Growth workspace', 'Agency workspace', 'Community workspace'].map((type) => `<option ${state.workspace.type === type ? 'selected' : ''}>${type}</option>`).join('')}</select></label><button class="secondary-btn" ${can('workspace.manage') ? '' : 'disabled'}>Save workspace</button></form><div class="role-guide">${Object.entries(roleDescriptions).map(([role, permissions]) => `<div><b>${role}</b><small>${permissions}</small></div>`).join('')}</div><form id="inviteMemberForm" class="invite-form"><label>Email<input name="email" type="email" placeholder="teammate@company.com" required ${can('members.invite') ? '' : 'disabled'}></label><label>Role<select name="role" ${can('members.invite') ? '' : 'disabled'}>${Object.keys(roleDescriptions).filter((role) => role !== 'Owner').map((role) => `<option>${role}</option>`).join('')}</select></label><button class="primary-btn" ${can('members.invite') ? '' : 'disabled'}>Send invitation</button></form><div class="member-list">${state.members.map((member) => `<div class="member-row"><span class="avatar">${escapeHtml(member.initials)}</span><span><b>${escapeHtml(member.name)}${member.id === state.workspace.currentMemberId ? ' · You' : ''}</b><small>${escapeHtml(member.email)}</small></span><select data-member-role="${member.id}" aria-label="Role for ${escapeHtml(member.name)}" ${can('members.manage') && member.id !== state.workspace.currentMemberId ? '' : 'disabled'}>${Object.keys(roleDescriptions).map((role) => `<option ${member.role === role ? 'selected' : ''}>${role}</option>`).join('')}</select><small>${escapeHtml(roleDescriptions[member.role] || '')}</small></div>`).join('')}</div>${state.invitations.length ? `<div class="pending-invites"><h3>Pending invitations</h3>${state.invitations.map((invite) => `<div><span class="avatar pending">${initialsFor(invite.email)}</span><span><b>${escapeHtml(invite.email)}</b><small>${escapeHtml(invite.role)} · Invited ${escapeHtml(invite.createdAt)}</small></span><em>${escapeHtml(invite.status)}</em>${invite.inviteUrl ? `<button class="text-btn" data-copy-invite="${invite.id}">Copy link</button>` : ''}<button class="text-btn" data-cancel-invite="${invite.id}" ${can('members.invite') ? '' : 'disabled'}>Cancel</button></div>`).join('')}</div>` : ''}</article>`;
-    if (currentSettingsTab === 'Schedules & notifications') body = `<article class="module-card settings-main"><div class="module-card-head"><div><h3>Operating schedules</h3><p>${cloudWorkspaceLoaded && window.WaveCloud?.workspaceId() ? 'Send in-app reminders to your team. Times are in UTC. Background delivery checks once daily on the current hosting plan.' : 'Try reminders in this browser. Sign in and create a shared workspace for background delivery.'}</p></div><span class="safe-chip">${state.schedules.filter((item) => item.status === 'Active').length} active</span></div><form id="scheduleForm" class="schedule-form"><label>Schedule name<input name="name" required placeholder="Monday community digest" ${can('schedules.manage') ? '' : 'disabled'}></label><label>Workflow<select name="workflow" ${can('schedules.manage') ? '' : 'disabled'}><option>Daily briefing</option><option>Community digest</option><option>Campaign report</option><option>Partnership follow-up</option></select></label><label>Cadence<select name="cadence" ${can('schedules.manage') ? '' : 'disabled'}><option>Every day at 09:00</option><option>Weekdays at 09:00</option><option>Mondays at 10:00</option><option>Fridays at 16:00</option></select></label><label class="notify-option"><input name="notify" type="checkbox" checked ${can('schedules.manage') ? '' : 'disabled'}> Notify workspace members</label><button class="primary-btn" ${can('schedules.manage') ? '' : 'disabled'}>Create schedule</button></form><div class="schedule-list">${state.schedules.length ? state.schedules.map((schedule) => `<article><span class="schedule-status ${schedule.status.toLowerCase()}"></span><div><b>${escapeHtml(schedule.name)}</b><small>${escapeHtml(schedule.workflow)} · ${escapeHtml(schedule.cadence)}</small><small>Next ${escapeHtml(scheduleDate(schedule.nextRunAt, schedule.nextRun || '—'))} · Last ${escapeHtml(scheduleDate(schedule.lastRunAt, schedule.lastRun || 'Not sent yet'))}</small></div><em class="status-pill ${schedule.status === 'Active' ? 'scheduled' : ''}">${schedule.status}</em><button class="secondary-btn compact" data-run-schedule="${schedule.id}" ${can('schedules.manage') && schedule.status === 'Active' && schedule.notify ? '' : 'disabled'}>Send now</button><button class="text-btn" data-toggle-schedule="${schedule.id}" ${can('schedules.manage') ? '' : 'disabled'}>${schedule.status === 'Active' ? 'Pause' : 'Activate'}</button></article>`).join('') : '<p class="empty-state">No reminders yet. Create one above to get started.</p>'}</div><div class="notification-preferences"><h3>Notification behavior</h3><p>Scheduled reminders appear in the notification bell and open the relevant Wave page.</p><button class="secondary-btn" id="markAllNotificationsRead">Mark all notifications read</button></div></article>`;
+    if (currentSettingsTab === 'Schedules & notifications') body = `<article class="module-card settings-main"><div class="module-card-head"><div><h3>Operating schedules</h3><p>${cloudWorkspaceLoaded && window.WaveCloud?.workspaceId() ? 'Send in-app reminders to your team. Times are in UTC. Background delivery checks every five minutes.' : 'Try reminders in this browser. Sign in and create a shared workspace for background delivery.'}</p></div><span class="safe-chip">${state.schedules.filter((item) => item.status === 'Active').length} active</span></div><form id="scheduleForm" class="schedule-form"><label>Schedule name<input name="name" required placeholder="Monday community digest" ${can('schedules.manage') ? '' : 'disabled'}></label><label>Workflow<select name="workflow" ${can('schedules.manage') ? '' : 'disabled'}><option>Daily briefing</option><option>Community digest</option><option>Campaign report</option><option>Partnership follow-up</option></select></label><label>Cadence<select name="cadence" ${can('schedules.manage') ? '' : 'disabled'}><option>Every day at 09:00</option><option>Weekdays at 09:00</option><option>Mondays at 10:00</option><option>Fridays at 16:00</option></select></label><label class="notify-option"><input name="notify" type="checkbox" checked ${can('schedules.manage') ? '' : 'disabled'}> Notify workspace members</label><button class="primary-btn" ${can('schedules.manage') ? '' : 'disabled'}>Create schedule</button></form><div class="schedule-list">${state.schedules.length ? state.schedules.map((schedule) => `<article><span class="schedule-status ${schedule.status.toLowerCase()}"></span><div><b>${escapeHtml(schedule.name)}</b><small>${escapeHtml(schedule.workflow)} · ${escapeHtml(schedule.cadence)}</small><small>Next ${escapeHtml(scheduleDate(schedule.nextRunAt, schedule.nextRun || '—'))} · Last ${escapeHtml(scheduleDate(schedule.lastRunAt, schedule.lastRun || 'Not sent yet'))}</small></div><em class="status-pill ${schedule.status === 'Active' ? 'scheduled' : ''}">${schedule.status}</em><button class="secondary-btn compact" data-run-schedule="${schedule.id}" ${can('schedules.manage') && schedule.status === 'Active' && schedule.notify ? '' : 'disabled'}>Send now</button><button class="text-btn" data-toggle-schedule="${schedule.id}" ${can('schedules.manage') ? '' : 'disabled'}>${schedule.status === 'Active' ? 'Pause' : 'Activate'}</button></article>`).join('') : '<p class="empty-state">No reminders yet. Create one above to get started.</p>'}</div><div class="notification-preferences"><h3>Notification behavior</h3><p>Open the notification bell to check for new reminders. Each reminder opens the relevant Wave page.</p><button class="secondary-btn" id="markAllNotificationsRead">Mark all notifications read</button></div></article>`;
     if (currentSettingsTab === 'Account & cloud') body = `<article class="module-card settings-main cloud-account-panel"><div class="module-card-head"><div><h3>Account & cloud workspace</h3><p>Move from one-browser demo storage to a private account-backed workspace.</p></div><span class="cloud-status ${cloudStatus.authenticated ? 'connected' : cloudStatus.configured ? 'ready' : 'local'}">${cloudStatus.authenticated ? 'Cloud connected' : cloudStatus.configured ? 'Ready to sign in' : 'Local beta mode'}</span></div>${!cloudStatus.configured ? `<div class="cloud-setup"><h3>Cloud connection not configured</h3><p>Wave is safely continuing in local beta mode. Connect a Supabase project using the repository setup guide to enable real accounts and private cloud sync.</p><ol><li>Create a Supabase project.</li><li>Run <code>supabase/schema.sql</code> in its SQL editor.</li><li>Add the public project URL and anon key to <code>config.js</code>.</li><li>Redeploy and return here to create an account.</li></ol><a class="primary-btn" href="https://github.com/Andallyn/Wave/blob/main/docs/CLOUD_SETUP.md" target="_blank" rel="noopener">Open setup guide</a></div>` : cloudStatus.authenticated ? `<div class="cloud-connected"><span class="avatar">${escapeHtml((cloudStatus.email || 'U').slice(0, 2).toUpperCase())}</span><div><b>${escapeHtml(cloudStatus.email)}</b><small>Authenticated with Supabase · private workspace policy enabled</small></div></div><div class="cloud-actions"><button class="primary-btn" id="saveCloudNow" type="button">Save to cloud now</button><button class="secondary-btn" id="importLocalCloud" type="button">Import this browser workspace</button><button class="reset-btn" id="cloudSignOut" type="button">Sign out</button></div><div class="beta-notice"><b>Importing replaces your cloud workspace.</b><p>Your current browser data remains available locally. Wave never uses a Supabase service-role key in the browser.</p></div>` : `<div class="auth-grid"><form id="cloudSignInForm" class="cloud-auth-form"><h3>Sign in</h3><p>Open your private Wave workspace.</p><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" autocomplete="current-password" minlength="8" required></label><button class="primary-btn" type="submit">Sign in</button></form><form id="cloudSignUpForm" class="cloud-auth-form"><h3>Create beta account</h3><p>Your Supabase project may require email confirmation.</p><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button class="secondary-btn" type="submit">Create account</button></form></div>`}<p class="cloud-message" role="status">${escapeHtml(cloudStatus.message || '')}</p></article>`;
     if (currentSettingsTab === 'Reliability') {
       const diagnostics = readDiagnostics(); const stateBytes = new Blob([JSON.stringify(state)]).size; let lastSaved = 'Not saved in this browser yet';
@@ -744,14 +836,22 @@ function campaignMetrics(campaign) {
   return { openTasks, completedTasks, content, scheduledContent, leads, events, progress: Math.round(taskScore + contentScore + leadScore + eventScore), outcomes: completedTasks + scheduledContent.length + progressedLeads.length + savedEvents.length, budgetPercent: Math.round((campaign.spent / campaign.budget) * 100) };
 }
 
+function approvalInboxItem(item) {
+  if (item.type !== 'Finance') return item;
+  const invoice = state.invoices.find((entry) => entry.id === item.targetId);
+  return { ...item, status: invoice?.approvalCount === 2 ? 'Approved' : 'Pending',
+    decision: invoice ? `${invoice.approvalCount} / 2 approvals` : 'Invoice unavailable' };
+}
+
 function updateApprovalBadge() {
   const badge = $('#approvalBadge');
-  if (badge) badge.textContent = state.approvals.filter((item) => item.status === 'Pending').length;
+  if (badge) badge.textContent = state.approvals.map(approvalInboxItem).filter((item) => item.status === 'Pending').length;
 }
 
 function applyApprovalDecision(id, status) {
   const approval = state.approvals.find((item) => item.id === id);
   if (!approval || approval.status !== 'Pending') return;
+  if (approval.type === 'Finance') return;
   let decision = status === 'Approved' ? 'Approved and released to the responsible workflow.' : window.prompt('Why are you rejecting this action?', 'Needs revision before release.');
   if (status === 'Rejected' && decision === null) return;
   approval.status = status; approval.decision = decision || 'Rejected for revision.'; approval.decidedAt = new Date().toLocaleString();
@@ -759,27 +859,114 @@ function applyApprovalDecision(id, status) {
     if (approval.type === 'Content') { const item = state.content.find((content) => content.id === approval.targetId); if (item) item.status = 'Scheduled'; }
     if (approval.type === 'Community') { const signal = state.signals.find((item) => item.id === approval.targetId); if (signal) signal.resolved = true; }
     if (approval.type === 'Outreach') { const lead = state.leads.find((item) => item.id === approval.targetId); if (lead) lead.stage = 'Contacted'; }
-    if (approval.type === 'Finance') { const invoice = state.invoices.find((item) => item.id === approval.targetId); if (invoice) invoice.status = 'Awaiting second approval'; }
     state.completed += 1;
   }
   recordActivity(status === 'Approved' ? '✓' : '!', `${status}: ${approval.title}`, { actor: 'Alex Morgan', module: 'Approvals', category: 'Decision', evidence: `${approval.risk} · ${approval.evidence}` });
   updateApprovalBadge(); navigate('Approvals'); toast(`Decision recorded: ${status.toLowerCase()}.`);
 }
 
+function customerHealthStatus(score) {
+  return score < 65 ? 'At risk' : score < 80 ? 'Watch' : 'Healthy';
+}
+
+function readCustomerHealthScore() {
+  const score = $('#customerHealthScore').valueAsNumber;
+  return Number.isInteger(score) && score >= 0 && score <= 100 ? score : null;
+}
+
+function previewCustomerHealth() {
+  const score = readCustomerHealthScore();
+  $('#customerHealthPreview').textContent = score === null ? '' : `New status: ${customerHealthStatus(score)}`;
+}
+
+function openCustomerHealth(id) {
+  if (!requirePermission('work.manage', 'update customer health')) return;
+  const customer = state.customers.find((item) => item.id === id);
+  if (!customer) return;
+  const dialog = $('#customerHealthDialog');
+  if (dialog.open) return;
+  editingCustomerHealth = customer;
+  $('#customerHealthContext').textContent = `${customer.name} · Current score ${customer.score} (${customer.health})`;
+  $('#customerHealthScore').value = customer.score;
+  $('#customerHealthReason').value = '';
+  previewCustomerHealth();
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.setAttribute('open', '');
+  $('#customerHealthScore').focus();
+}
+
+function closeCustomerHealth() {
+  editingCustomerHealth = null;
+  $('#customerHealthForm').reset();
+  const dialog = $('#customerHealthDialog');
+  if (typeof dialog.close === 'function') dialog.close();
+  else dialog.removeAttribute('open');
+}
+
+function saveCustomerHealth(event) {
+  event.preventDefault();
+  if (!requirePermission('work.manage', 'update customer health')) return;
+  const customer = editingCustomerHealth;
+  if (!customer || !state.customers.includes(customer)) {
+    closeCustomerHealth();
+    toast('This customer is no longer open.');
+    return;
+  }
+  const score = readCustomerHealthScore();
+  if (score === null) {
+    toast('Enter a whole-number health score from 0 to 100.');
+    return;
+  }
+  const reason = $('#customerHealthReason').value.trim();
+  const previous = customer.score;
+  const status = customerHealthStatus(score);
+  if (score === previous && !reason && status === customer.health) {
+    closeCustomerHealth();
+    toast('Health score is unchanged.');
+    return;
+  }
+  if (score !== previous) customer.trend = score - previous;
+  customer.score = score;
+  customer.health = status;
+  customer.healthUpdate = { reason };
+  currentCustomerId = customer.id;
+  if (currentCustomerFilter !== 'All' && currentCustomerFilter !== status) currentCustomerFilter = status;
+  recordActivity('♥', `Updated customer health: ${customer.name}`, {
+    actor: currentMember()?.name || 'Workspace member',
+    module: 'Customers',
+    category: 'Decision',
+    evidence: `${previous} → ${score} · ${status}${reason ? ` · ${reason}` : ''}`
+  });
+  closeCustomerHealth();
+  navigate('Customers');
+  const edit = $(`[data-update-customer-health="${customer.id}"]`);
+  edit?.focus({ preventScroll: true });
+  toast('Customer health updated.');
+}
+
 function attachModuleEvents(page) {
+  $('#demoInvoiceReviewer')?.addEventListener('change', (event) => {
+    demoInvoiceReviewer = event.target.value;
+    navigate('Finance');
+  });
+  $$('[data-review-finance]').forEach((button) => button.addEventListener('click', () => {
+    currentInvoiceId = Number(button.dataset.reviewFinance);
+    currentFinanceFilter = 'All';
+    navigate('Finance');
+  }));
   $$('[data-lead-filter]').forEach((button) => button.addEventListener('click', () => { currentLeadFilter = button.dataset.leadFilter; navigate('Partnerships'); }));
   $$('[data-select-lead]').forEach((button) => button.addEventListener('click', () => { currentLeadId = Number(button.dataset.selectLead); navigate('Partnerships'); }));
   $$('[data-add-lead-note]').forEach((button) => button.addEventListener('click', () => { const lead = state.leads.find((item) => item.id === Number(button.dataset.addLeadNote)); if (!lead) return; const note = window.prompt(`Add a relationship note for ${lead.company}:`); if (!note?.trim()) return; lead.interactions = lead.interactions || []; lead.interactions.unshift({ note: note.trim(), author: 'Alex Morgan', time: 'just now' }); recordActivity('◇', `Added partnership note: ${lead.company}`, { actor: 'Alex Morgan', module: 'Partnerships', category: 'Operations', evidence: note.trim() }); navigate('Partnerships'); toast('Relationship note saved.'); }));
   $$('[data-create-outreach]').forEach((button) => button.addEventListener('click', () => { const lead = state.leads.find((item) => item.id === Number(button.dataset.createOutreach)); if (!lead) return; const existing = state.approvals.find((item) => item.type === 'Outreach' && item.targetId === lead.id && item.status === 'Pending'); if (existing) { navigate('Approvals'); toast('This outreach is already waiting for approval.'); return; } const approval = { id: Date.now(), type: 'Outreach', title: `First contact with ${lead.company}`, owner: 'Partnership Scout', risk: 'First external outreach', evidence: `${lead.fit}% fit · ${(lead.fitReasons || []).join(' · ')}`, due: 'Today', status: 'Pending', targetId: lead.id }; state.approvals.unshift(approval); recordActivity('◇', `Drafted outreach for ${lead.company}`, { actor: 'Partnership Scout', module: 'Partnerships', category: 'Content', evidence: approval.evidence }); updateApprovalBadge(); navigate('Approvals'); toast('Outreach draft routed to Approval Inbox.'); }));
   $$('[data-finance-filter]').forEach((button) => button.addEventListener('click', () => { currentFinanceFilter = button.dataset.financeFilter; navigate('Finance'); }));
   $$('[data-select-invoice]').forEach((button) => button.addEventListener('click', () => { currentInvoiceId = Number(button.dataset.selectInvoice); navigate('Finance'); toast('Invoice selected. Review its evidence and approval status.'); }));
-  $$('[data-match-invoice]').forEach((button) => button.addEventListener('click', () => { const invoice = state.invoices.find((item) => item.id === Number(button.dataset.matchInvoice)); if (!invoice) return; invoice.matchStatus = 'Matched'; recordActivity('$', `Matched invoice evidence: ${invoice.vendor}`, { actor: 'Alex Morgan', module: 'Finance', category: 'Decision', evidence: `${invoice.reference || 'Invoice'} · ${invoice.deliverable}` }); navigate('Finance'); toast('Invoice evidence matched to its deliverable.'); }));
-  $$('[data-payment-instruction]').forEach((button) => button.addEventListener('click', () => { const invoice = state.invoices.find((item) => item.id === Number(button.dataset.paymentInstruction)); if (!invoice || invoice.status !== 'Ready to pay') return; invoice.status = 'Paid'; recordActivity('$', `Sent payment instruction: ${invoice.vendor}`, { actor: 'Alex Morgan', module: 'Finance', category: 'Decision', evidence: `${money(invoice.amount)} · two approvals · ${invoice.reference}` }); navigate('Finance'); toast('Payment instruction sent to the connected provider.'); }));
+  $$('[data-match-invoice]').forEach((button) => button.addEventListener('click', () => { const invoice = state.invoices.find((item) => item.id === Number(button.dataset.matchInvoice)); if (!invoice || !can('work.manage') || invoice.status === 'Paid') return; invoice.matchStatus = 'Matched'; Object.assign(invoice, invoiceReviewView(invoice)); recordActivity('$', `Matched invoice evidence: ${invoice.vendor}`, { actor: 'Alex Morgan', module: 'Finance', category: 'Decision', evidence: `${invoice.reference || 'Invoice'} · ${invoice.deliverable}` }); navigate('Finance'); toast('Invoice evidence matched to its deliverable.'); }));
+  $$('[data-payment-instruction]').forEach((button) => button.addEventListener('click', () => reviewInvoice(state.invoices.find((item) => item.id === Number(button.dataset.paymentInstruction)), true, button)));
   $$('[data-customer-filter]').forEach((button) => button.addEventListener('click', () => { currentCustomerFilter = button.dataset.customerFilter; navigate('Customers'); }));
   $$('[data-select-customer]').forEach((button) => button.addEventListener('click', () => { currentCustomerId = Number(button.dataset.selectCustomer); navigate('Customers'); }));
   $$('[data-customer-milestone]').forEach((button) => button.addEventListener('click', () => { const [customerId, index] = button.dataset.customerMilestone.split(':').map(Number); const customer = state.customers.find((item) => item.id === customerId); const milestone = customer?.milestones?.[index]; if (!milestone) return; milestone.done = !milestone.done; recordActivity('♙', `${milestone.done ? 'Completed' : 'Reopened'} customer milestone: ${milestone.title}`, { actor: 'Alex Morgan', module: 'Customers', category: 'Decision', evidence: customer.name }); navigate('Customers'); toast('Customer success plan updated.'); }));
   $$('[data-add-customer-note]').forEach((button) => button.addEventListener('click', () => { const customer = state.customers.find((item) => item.id === Number(button.dataset.addCustomerNote)); if (!customer) return; const note = window.prompt(`Add an interaction note for ${customer.name}:`); if (!note?.trim()) return; customer.interactions = customer.interactions || []; customer.interactions.unshift({ note: note.trim(), time: 'just now', author: 'Alex Morgan' }); recordActivity('♙', `Added customer note for ${customer.name}`, { actor: 'Alex Morgan', module: 'Customers', category: 'Operations', evidence: note.trim() }); navigate('Customers'); toast('Customer interaction saved.'); }));
-  $$('[data-update-customer-health]').forEach((button) => button.addEventListener('click', () => { const customer = state.customers.find((item) => item.id === Number(button.dataset.updateCustomerHealth)); if (!customer) return; const score = Number(window.prompt(`Update ${customer.name} health score (0–100):`, String(customer.score))); if (!Number.isFinite(score) || score < 0 || score > 100) { toast('Enter a health score from 0 to 100.'); return; } const previous = customer.score; customer.trend = score - previous; customer.score = score; customer.health = score < 65 ? 'At risk' : score < 80 ? 'Watch' : 'Healthy'; recordActivity('♥', `Updated customer health: ${customer.name}`, { actor: 'Alex Morgan', module: 'Customers', category: 'Decision', evidence: `${previous} → ${score} · ${customer.health}` }); navigate('Customers'); toast('Customer health updated with evidence.'); }));
+  $$('[data-update-customer-health]').forEach((button) => button.addEventListener('click', () => openCustomerHealth(Number(button.dataset.updateCustomerHealth))));
   $('#scheduleContent, [data-schedule-content]')?.addEventListener('click', () => { editingContentId = null; $('#contentForm').reset(); $('#contentStatus').value = 'Scheduled'; const dialog = $('#contentDialog'); if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', ''); });
   $$('[data-automation-filter]').forEach((button) => button.addEventListener('click', () => { currentAutomationFilter = button.dataset.automationFilter; navigate('Automations'); }));
   $$('[data-toggle-automation]').forEach((button) => button.addEventListener('click', () => { const rule = state.automations.find((item) => item.id === Number(button.dataset.toggleAutomation)); if (!rule) return; rule.status = rule.status === 'Active' ? 'Paused' : 'Active'; recordActivity('↻', `${rule.status}: ${rule.name}`, { actor: 'Alex Morgan', module: 'Automations', category: 'Decision', evidence: `${rule.trigger} · ${rule.requiresApproval ? 'Human approval retained' : 'Within agent boundary'}` }); navigate('Automations'); toast(`Automation ${rule.status.toLowerCase()}.`); }));
@@ -1093,9 +1280,9 @@ function attachModuleEvents(page) {
   $$('[data-save-event]').forEach((button) => button.addEventListener('click', () => { const event = state.events.find((item) => item.id === Number(button.dataset.saveEvent)); event.saved = !event.saved; recordActivity('□', `${event.saved ? 'Saved' : 'Removed'} event: ${event.name}`); navigate('Events'); toast(event.saved ? 'Event saved with deadline reminders.' : 'Event removed from your plan.'); }));
   $('#refreshEvents')?.addEventListener('click', () => toast('Event matches refreshed from your goals and budget.'));
   $$('[data-customer-task]').forEach((button) => button.addEventListener('click', () => { const customer = state.customers.find((item) => item.id === Number(button.dataset.customerTask)); state.tasks.unshift({ id: Date.now(), title: `${customer.action}: ${customer.name}`, meta: 'Customer Advocate · Due in 2 days', type: customer.health === 'At risk' ? 'Urgent' : 'Review', icon: '♙', owner: 'AM' }); recordActivity('♙', `Created customer action for ${customer.name}`, { actor: 'Alex Morgan', module: 'Customers', category: 'Operations', evidence: `${customer.action} · task routed to Customer Advocate` }); persist(); $('#taskBadge').textContent = state.tasks.length; navigate('Tasks'); toast('Customer intervention created and opened in Tasks.'); }));
-  $('#syncCustomers')?.addEventListener('click', () => toast('Customer health sources synced successfully.'));
-  $$('[data-approve-invoice]').forEach((button) => button.addEventListener('click', (event) => { event.stopPropagation(); const invoice = state.invoices.find((item) => item.id === Number(button.dataset.approveInvoice)); if (!invoice || invoice.matchStatus !== 'Matched') { toast('Match the invoice evidence before approval.'); return; } invoice.approvalCount = (invoice.approvalCount || 0) + 1; invoice.status = invoice.approvalCount >= 2 ? 'Ready to pay' : 'Awaiting second approval'; recordActivity('$', `Recorded invoice approval: ${invoice.vendor}`, { actor: 'Alex Morgan', module: 'Finance', category: 'Decision', evidence: `${invoice.approvalCount}/2 approvals · ${money(invoice.amount)} · ${invoice.reference || 'Invoice'}` }); navigate('Finance'); toast(invoice.status === 'Ready to pay' ? 'Dual approval complete. Invoice is ready for payment instruction.' : 'First approval recorded. A second reviewer was notified.'); }));
-  $('#uploadInvoice')?.addEventListener('click', () => { const vendor = window.prompt('Vendor name:'); if (!vendor?.trim()) return; const amount = Number(window.prompt('Invoice amount:', '1000')); if (!Number.isFinite(amount) || amount <= 0) { toast('Enter a valid invoice amount.'); return; } const deliverable = window.prompt('Related deliverable or contract:', 'Campaign deliverable'); if (!deliverable?.trim()) return; const due = window.prompt('Due date:', 'Aug 15'); if (!due?.trim()) return; const id = Date.now(); state.invoices.unshift({ id, vendor: vendor.trim(), amount, due: due.trim(), status: 'Draft', deliverable: deliverable.trim(), approvalCount: 0, matchStatus: 'Needs evidence', reference: `INV-${String(id).slice(-4)}`, submittedBy: 'Alex Morgan' }); currentInvoiceId = id; recordActivity('$', `Added invoice: ${vendor.trim()}`, { actor: 'Alex Morgan', module: 'Finance', category: 'Operations', evidence: `${money(amount)} · ${deliverable.trim()} · evidence required` }); navigate('Finance'); toast('Invoice added as a draft. Match evidence before approval.'); });
+  $('#syncCustomers')?.addEventListener('click', () => toast('Live health sources are not connected. Update a customer’s score manually.'));
+  $$('[data-approve-invoice]').forEach((button) => button.addEventListener('click', () => reviewInvoice(state.invoices.find((item) => item.id === Number(button.dataset.approveInvoice)), false, button)));
+  $('#uploadInvoice')?.addEventListener('click', () => { if (!can('work.manage')) return; const vendor = window.prompt('Vendor name:'); if (!vendor?.trim()) return; const amount = Number(window.prompt('Invoice amount:', '1000')); if (!Number.isFinite(amount) || amount <= 0) { toast('Enter a valid invoice amount.'); return; } const deliverable = window.prompt('Related deliverable or contract:', 'Campaign deliverable'); if (!deliverable?.trim()) return; const due = window.prompt('Due date:', 'Aug 15'); if (!due?.trim()) return; const id = Date.now(); state.invoices.unshift({ id, vendor: vendor.trim(), amount, due: due.trim(), status: 'Draft', deliverable: deliverable.trim(), approvalCount: 0, matchStatus: 'Needs evidence', reference: `INV-${String(id).slice(-4)}`, submittedBy: currentMember()?.name || 'Workspace member' }); currentInvoiceId = id; recordActivity('$', `Added invoice: ${vendor.trim()}`, { actor: 'Alex Morgan', module: 'Finance', category: 'Operations', evidence: `${money(amount)} · ${deliverable.trim()} · evidence required` }); navigate('Finance'); toast('Invoice added as a draft. Match evidence before approval.'); });
   $('#exportReport')?.addEventListener('click', () => { const report = `Wave outcome report\nApproved outcomes: ${state.completed}\nEstimated time saved: 41h\nApproval rate: 92%`; const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([report], { type: 'text/plain' })); link.download = 'wave-outcome-report.txt'; link.click(); URL.revokeObjectURL(link.href); toast('Outcome report exported.'); });
   $('#resetDemo')?.addEventListener('click', () => { try { window.localStorage.removeItem(STATE_KEY); } catch (error) { console.warn(error); } toast('Demo data reset. Reloading…'); setTimeout(() => location.reload(), 700); });
   if (page === 'Settings') renderAgents();
@@ -1164,6 +1351,10 @@ function closeContentDialog() {
 $$('[data-close-content]').forEach((button) => button.addEventListener('click', closeContentDialog));
 $$('[data-close-calendar-edit]').forEach((button) => button.addEventListener('click', closeCalendarEdit));
 $('#calendarEditForm').addEventListener('submit', saveCalendarDate);
+$$('[data-close-customer-health]').forEach((button) => button.addEventListener('click', closeCustomerHealth));
+$('#customerHealthDialog').addEventListener('cancel', (event) => { event.preventDefault(); closeCustomerHealth(); });
+$('#customerHealthScore').addEventListener('input', previewCustomerHealth);
+$('#customerHealthForm').addEventListener('submit', saveCustomerHealth);
 $$('[data-close-preview]').forEach((button) => button.addEventListener('click', () => { const dialog = $('#contentPreviewDialog'); if (typeof dialog.close === 'function') dialog.close(); else dialog.removeAttribute('open'); }));
 $('#contentForm').addEventListener('submit', (event) => {
   event.preventDefault();
@@ -1202,7 +1393,30 @@ function openCommands() { if (typeof commandDialog.showModal === 'function') com
 $('#searchTrigger').addEventListener('click', openCommands);
 $('#commandInput').addEventListener('input', (event) => renderCommands(event.target.value));
 document.addEventListener('keydown', (event) => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); openCommands(); } });
-$('#notificationButton').addEventListener('click', () => { renderNotifications(); $('#notificationPanel').classList.toggle('show'); });
+let notificationRefresh = 0;
+$('#notificationButton').addEventListener('click', async () => {
+  const panel = $('#notificationPanel');
+  const opening = !panel.classList.contains('show');
+  renderNotifications();
+  panel.classList.toggle('show', opening);
+  const workspace = state;
+  const workspaceId = window.WaveCloud?.workspaceId();
+  if (!opening || !cloudWorkspaceLoaded || !workspaceId) return;
+  const request = ++notificationRefresh;
+  const isCurrent = () => request === notificationRefresh && state === workspace && window.WaveCloud.workspaceId() === workspaceId;
+  try {
+    const latest = await window.WaveCloud.loadNotifications();
+    if (!isCurrent()) return;
+    const current = new Map(state.notifications.map((item) => [item.id, item]));
+    const local = state.notifications.filter((item) => typeof item.id === 'number');
+    state.notifications = [...latest.map((item) => current.get(item.id)?.read ? { ...item, read: true } : item), ...local].slice(0, 50);
+    renderNotifications();
+  } catch (error) {
+    if (!isCurrent()) return;
+    captureDiagnostic('Notification sync error', error.message);
+    if (panel.classList.contains('show')) toast('Could not refresh reminders. Reopen notifications to try again.');
+  }
+});
 $('#mobileMenu').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
 
 // Every visible control should acknowledge a click. Feature-specific handlers above

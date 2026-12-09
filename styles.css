@@ -143,6 +143,17 @@ textarea:focus{border-color:#39ae7d;box-shadow:0 0 0 3px #e1f6ed}
 .calendar-undated>p{color:var(--muted)}
 .calendar-undated .calendar-entry{margin-top:8px}
 #calendarEditTimeLabel[hidden]{display:none}
+.finance-demo-notice{margin-bottom:14px}
+.invoice-detail dd small{display:block;margin-top:3px;color:#53645a}
+#customerHealthDialog form{padding:22px}
+#customerHealthDialog h2{font-family:Manrope,system-ui,sans-serif}
+#customerHealthDialog input,#customerHealthDialog textarea{font-size:16px}
+#customerHealthDialog .dialog-actions button{min-height:44px}
+#customerHealthGuide,#customerHealthPreview{margin:0 0 12px;line-height:1.45}
+#customerHealthGuide{color:#53645a;font-size:12px}
+#customerHealthPreview{color:var(--green-dark);font-weight:700}
+#customerHealthPreview:empty{display:none}
+@media(max-width:460px){#customerHealthDialog form{padding:16px}}
 @media(max-width:500px){
   .example-banner{align-items:flex-start;flex-direction:column}
   .onboarding-intro,.onboarding-dialog .onboarding-body{padding:24px}

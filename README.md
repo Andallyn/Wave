@@ -111,7 +111,7 @@ See [docs/CLOUD_SETUP.md](docs/CLOUD_SETUP.md) for setup instructions and [supab
 
 Wave now includes shared workspace membership, Owner/Manager/Reviewer/Viewer permissions, email-matched invitation links, guided workspace and brand onboarding, durable schedule records, and actionable in-app notifications. The interface enforces the same operating roles represented by Supabase Row Level Security policies. Run the latest `supabase/schema.sql` before testing these cloud-backed team features; local beta mode continues to provide a safe single-browser preview.
 
-Schedules execute immediately while Wave is open and synchronize to the shared `scheduled_jobs` table. Vercel calls the protected `/api/run-schedules` cron every five minutes so due work can complete while the browser is closed and create an in-app notification for each workspace member. External delivery through email or Slack remains a later connector step.
+Shared schedules are stored in Supabase. A Supabase Cron job checks for due reminders every five minutes and creates in-app notifications even while Wave is closed. Opening the notification bell fetches new reminders. See [Cloud setup](docs/CLOUD_SETUP.md#6-enable-background-reminders-in-supabase) to enable the job in another environment.
 
 ## Reliability and recovery
 

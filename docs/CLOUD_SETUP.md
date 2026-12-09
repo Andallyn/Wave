@@ -55,20 +55,25 @@ The URL and anon key are public browser settings. Security comes from the databa
 
 The shared document currently supports writes from Owners and Managers. Reviewer and Viewer accounts have read-only workspace access in the team beta. Apply the latest schema before testing this flow so the browser can read the roster through the membership-checked function.
 
-## 6. Enable background schedules on Vercel
+## 6. Enable background reminders in Supabase
 
-Add these server-only environment variables to the Vercel project and redeploy:
+Run [supabase/enable-reminder-cron.sql](../supabase/enable-reminder-cron.sql) in the same Supabase project after applying `schema.sql`. It installs Supabase Cron if needed and registers the `wave-due-reminders` job. Confirm an active job and a successful run under **Integrations → Cron**. Repeat the setup for each Supabase environment that should deliver reminders.
 
-- `SUPABASE_SERVICE_ROLE_KEY` — copy the service-role key from Supabase; never place it in `config.js` or browser code.
-- `CRON_SECRET` — create a long random secret. Vercel supplies it to the protected scheduler request.
-
-The existing `SUPABASE_URL` is also required. Apply the latest schema before deploying this update because Vercel calls the new `wave_run_due_reminders` database function. The default schedule in `vercel.json` checks for due reminders once a day during the 09:00 UTC hour. Reminder times shown in Wave are UTC and indicate when a reminder becomes eligible. A reminder that becomes eligible after the daily check is picked up on a later check.
+Supabase checks for due reminders every five minutes, including while Wave is closed. Schedule times are in UTC. Open the notification bell to fetch new reminders. This job runs entirely in Postgres and needs neither `CRON_SECRET` nor `SUPABASE_SERVICE_ROLE_KEY` in Vercel.
 
 The scheduler processes up to 100 due reminders per check. It delivers in-app notifications and advances the reminder times in the same database transaction, so a retry does not send the same scheduled reminder twice. After downtime, it sends one reminder per overdue schedule and advances to the next occurrence. **Send now** sends an immediate in-app reminder without moving the next planned time. Briefings and reports still open their corresponding pages for review.
+
+To pause delivery for an entire environment, deactivate `wave-due-reminders` under **Integrations → Cron**. Team managers can pause individual reminders in Wave.
 
 ## Rollback
 
 Clear the two values in `config.js` to return Wave to local beta mode. The dashboard continues working even if Supabase is unavailable.
+
+## Verify finance approvals
+
+Apply the latest `supabase/schema.sql` before releasing the finance update. The new finance review ledger is separate from the shared document. It counts distinct signed-in Owners or Managers and binds each approval to the invoice details. Older click counts do not carry over. Existing records marked paid remain visible as historical records.
+
+In a test workspace, match an invoice to its evidence and approve it as one Owner or Manager. Confirm that account cannot add a second approval and that the invoice stays pending. Reload in a second Owner or Manager account, approve the invoice, and confirm it becomes ready to pay. A Viewer or Reviewer cannot approve. **Record external payment** is for recording a payment already made elsewhere.
 
 ## Current scope
 
