@@ -194,7 +194,8 @@ test('provides a connected reschedulable Operations Calendar', () => {
   assert.match(app, /function calendarItemMarkup/);
   assert.match(app, /function rescheduleCalendarItem/);
   ['data-calendar-filter', 'data-calendar-view', 'data-open-calendar', 'data-reschedule-calendar'].forEach((control) => assert.match(app, new RegExp(control)));
-  ['Content', 'Task', 'Campaign', 'Event'].forEach((type) => assert.match(app, new RegExp(type + ':')));
+  ['Content', 'Task', 'Campaign', 'Event'].forEach((type) => assert.match(app, new RegExp("add\\('" + type + "'")));
+  assert.match(html, /id="calendarEditDate" type="date"/);
   assert.match(app, /Schedule updated across the workspace/);
 });
 
@@ -205,6 +206,27 @@ test('Calendar scheduling creates new persisted content', () => {
   assert.match(app, /const creating = !item/);
   assert.match(app, /state\.content\.unshift\(item\)/);
   assert.match(app, /Content scheduled successfully/);
+});
+
+test('maps dated work to the saved day and leaves incomplete dates unassigned', () => {
+  const helpers = app.slice(app.indexOf('function localDateKey('), app.indexOf('function calendarItemMarkup('));
+  const state = {
+    content: [
+      { id: 1, date: '2026-12-10T14:00' },
+      { id: 2, date: 'Dec 10, 2026, 09:00' },
+      { id: 3, date: 'Dec 10, 09:00' }
+    ],
+    tasks: [{ id: 4, meta: 'Alex · Due 2026-12-11' }],
+    campaigns: [{ id: 5, deadline: '2026-02-30' }],
+    events: [{ id: 6, date: 'Aug 15–17' }]
+  };
+  const rows = runInNewContext(`${helpers}\nJSON.stringify(calendarItems().map(({ id, day }) => [id, day]))`, { state });
+  assert.deepEqual(JSON.parse(rows), [
+    ['Campaign:5', ''], ['Event:6', ''], ['Content:3', ''],
+    ['Content:2', '2026-12-10'], ['Content:1', '2026-12-10'], ['Task:4', '2026-12-11']
+  ]);
+  const week = runInNewContext(`${helpers}\ncalendarWeek('2027-01-01').join(',')`);
+  assert.equal(week, '2026-12-28,2026-12-29,2026-12-30,2026-12-31,2027-01-01,2027-01-02,2027-01-03');
 });
 
 test('provides governed persistent Automation Rules', () => {
