@@ -23,7 +23,48 @@ textarea:focus{border-color:#39ae7d;box-shadow:0 0 0 3px #e1f6ed}
 .secondary-btn.compact{padding:7px 9px;font-size:8px}
 .delete-content{font-size:17px;color:#a75c50;padding:4px}
 .preview-dialog{padding:22px}.preview-copy{white-space:pre-wrap;line-height:1.7;color:#405048;background:#f7faf8;border:1px solid var(--line);border-radius:9px;padding:18px;min-height:150px}
-@media(max-width:780px){.content-row{flex-wrap:wrap}.row-actions{width:100%;padding-left:43px}.content-main{min-width:calc(100% - 45px)}}
+.content-studio-layout>.module-card{min-width:0}
+.content-studio .content-main>span{flex-wrap:wrap}
+.content-studio .content-main b,.content-studio .content-main small{overflow-wrap:anywhere}
+#contentPreviewDialog .preview-copy{overflow-wrap:anywhere}
+#contentPreviewDialog #previewTitle{overflow-wrap:anywhere}
+
+@media(max-width:1000px){
+  .content-studio-layout{grid-template-columns:minmax(0,1fr)}
+  .content-studio .content-row{
+    display:grid;
+    grid-template-columns:auto minmax(0,1fr);
+    align-items:start;
+    gap:10px;
+    padding:14px 16px;
+  }
+  .content-studio .content-row>.channel-icon{margin-top:1px;flex-shrink:0}
+  .content-studio .content-main b{font-size:14px;line-height:1.35}
+  .content-studio .content-main p{font-size:12px;line-height:1.5}
+  .content-studio .content-main small{font-size:11px;line-height:1.45;color:#53645a}
+  .content-studio .row-actions{grid-column:1/-1;flex-wrap:wrap;gap:8px}
+  .content-studio .row-actions button,.content-studio .content-view-switch button,.content-studio .module-header button{
+    min-width:44px;
+    min-height:44px;
+    font-size:13px;
+    touch-action:manipulation;
+  }
+  .content-studio .row-actions .delete-content{margin-left:auto;font-size:20px;color:#984335}
+  #contentDialog,#contentPreviewDialog{max-height:calc(100dvh - 28px);overscroll-behavior:contain}
+  #contentDialog form{padding:16px}
+  #contentDialog :is(input,select,textarea){min-width:0;font-size:16px}
+  #contentDialog .dialog-actions button,#contentPreviewDialog .dialog-actions button{min-height:44px;touch-action:manipulation}
+}
+
+@media(max-width:520px){
+  .content-studio .module-header,.content-studio .module-card-head{flex-direction:column;gap:12px}
+  .content-studio .module-header button,.content-studio .content-view-switch{width:100%}
+  .content-studio .content-view-switch button{flex:1}
+  .content-studio .summary-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .content-studio .summary-grid article{min-width:0;padding:12px}
+  .content-studio .summary-grid .module-symbol{display:none}
+  #contentDialog .form-row{grid-template-columns:minmax(0,1fr)}
+}
 
 /* Approval Inbox */
 .approval-row{display:flex;align-items:flex-start;gap:12px;padding:17px 18px;border-bottom:1px solid var(--line)}.approval-row:last-child{border-bottom:0}
