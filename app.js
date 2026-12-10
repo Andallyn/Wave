@@ -99,6 +99,7 @@ const defaults = {
     { id: 1503, title: 'New partner matched', detail: 'Partnership Scout · 1 hr ago', level: 'standard', read: true, page: 'Partnerships' }
   ],
   onboarding: { completed: false, completedSteps: [] },
+  marketingPlans: [],
   audit: [
     { id: 901, action: 'Created campaign drafts', actor: 'Content Strategist', module: 'Content Studio', category: 'Content', evidence: '3 assets linked to Mainnet launch', time: '12m ago' },
     { id: 902, action: 'Escalated wallet connection reports', actor: 'Community Guardian', module: 'Community', category: 'Operations', evidence: '28 Discord messages · negative sentiment', time: '28m ago' },
@@ -134,7 +135,7 @@ function captureDiagnostic(kind, message, detail = '') {
 }
 function validWorkspaceShape(candidate) {
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return false;
-  const arrays = ['tasks', 'agents', 'activities', 'content', 'signals', 'leads', 'events', 'customers', 'invoices', 'approvals', 'campaigns', 'audit', 'members', 'invitations', 'schedules', 'notifications', 'connectors', 'goals', 'briefingDismissed', 'briefingSnoozed', 'automations'];
+  const arrays = ['tasks', 'agents', 'activities', 'content', 'signals', 'leads', 'events', 'customers', 'invoices', 'approvals', 'campaigns', 'audit', 'members', 'invitations', 'schedules', 'notifications', 'connectors', 'goals', 'briefingDismissed', 'briefingSnoozed', 'automations', 'marketingPlans'];
   return arrays.every((key) => candidate[key] === undefined || Array.isArray(candidate[key]));
 }
 
@@ -146,10 +147,9 @@ function readStoredState() {
   try {
     const saved = JSON.parse(window.localStorage.getItem(STATE_KEY) || 'null');
     if (!saved || typeof saved !== 'object') return null;
-    const arrays = ['tasks', 'agents', 'activities', 'content', 'signals', 'leads', 'events', 'customers', 'invoices', 'approvals', 'campaigns', 'audit', 'members', 'invitations', 'schedules', 'notifications', 'connectors', 'goals', 'briefingDismissed', 'briefingSnoozed', 'automations'];
     // Older builds cached shared documents in the demo storage key.
     if (/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(saved.workspace?.id || '')) return null;
-    return arrays.every((key) => saved[key] === undefined || Array.isArray(saved[key])) ? saved : null;
+    return validWorkspaceShape(saved) ? saved : null;
   } catch (error) {
     console.warn('Wave could not read saved workspace data. Starting with demo data.', error);
     return null;
@@ -159,9 +159,12 @@ function readStoredState() {
 const stored = readStoredState();
 let state = hydrateWorkspace(stored);
 let cloudWorkspaceLoaded = false;
+let loadedSharedWorkspaceId = null;
 
 function hydrateWorkspace(saved) {
   const workspace = { ...clone(defaults), ...clone(saved || {}) };
+  workspace.marketingPlans = Array.isArray(workspace.marketingPlans)
+    ? workspace.marketingPlans.filter((plan) => plan && typeof plan.title === 'string' && typeof plan.draft === 'string' && typeof plan.brief?.business === 'string' && ['bookings', 'enquiries'].includes(plan.brief.goal)).slice(0, 20) : [];
   workspace.customers = workspace.customers.map((customer) => {
     const seed = defaults.customers.find((item) => item.id === customer.id) || {};
     return {
@@ -194,7 +197,9 @@ const currentMember = () => state.members.find((member) => member.id === state.w
 const activeRole = () => {
   const workspaceId = window.WaveCloud?.workspaceId();
   if (workspaceId && (!cloudWorkspaceLoaded || state.workspace.id !== workspaceId)) return null;
-  if (!workspaceId && cloudWorkspaceLoaded) return null;
+  if (!workspaceId && cloudWorkspaceLoaded) {
+    return !loadedSharedWorkspaceId && window.WaveCloud?.accessToken?.() ? 'Owner' : null;
+  }
   return workspaceId ? window.WaveCloud.workspaceRole() : currentMember()?.role;
 };
 const can = (permission) => {
@@ -265,7 +270,9 @@ const $$ = (selector) => [...document.querySelectorAll(selector)];
 const persist = () => {
   if (!cloudWorkspaceLoaded) {
     try {
-      window.localStorage.setItem(STATE_KEY, JSON.stringify(state));
+      window.localStorage.setItem(STATE_KEY, JSON.stringify({
+        ...state, marketingPlans: state.marketingPlans.filter((plan) => plan.source === 'starter')
+      }));
       window.localStorage.setItem(LAST_SAVE_KEY, new Date().toISOString());
     } catch (error) {
       console.warn('Wave could not save workspace data in this browser.', error);
@@ -457,7 +464,176 @@ function summaryCards(cards) {
   return `<section class="summary-grid">${cards.map((card) => `<article><span class="module-symbol ${card.color || 'mint'}">${card.icon}</span><div><strong>${card.value}</strong><p>${card.label}</p></div>${card.note ? `<small>${card.note}</small>` : ''}</article>`).join('')}</section>`;
 }
 
+const marketingChannels = ['Instagram', 'Facebook', 'LinkedIn', 'Email', 'In person'];
+const marketingPending = new WeakSet();
+
+function validMarketingCount(count) {
+  return Number.isInteger(count) && count >= 0 && count <= 10000;
+}
+
+function marketingView() {
+  const [plan, ...history] = state.marketingPlans;
+  const brief = plan?.brief || {};
+  const pending = marketingPending.has(state);
+  const readOnly = !can('work.manage');
+  const locked = Boolean(plan && !plan.result && !plan.skipped);
+  const ai = cloudStatus.authenticated && window.WaveCloud?.accessToken?.();
+  const options = (values, selected) => values.map(([value, label]) => `<option value="${value}" ${value === selected ? 'selected' : ''}>${label}</option>`).join('');
+  return `<section class="module-header"><div><p class="eyebrow">FOR BUSINESS OWNERS</p><h2>Your next marketing move</h2><p>One no-cost action to try this week, a draft to help you do it, and a way to see what happened.</p></div><span class="safe-chip">${ai ? 'AI recommendations' : 'Offline starter mode'}</span></section>
+    ${!ai ? `<div class="marketing-note">Try a starter plan without signing in. Sign in for AI recommendations tailored to your business.${cloudStatus.configured ? ' <button type="button" class="text-btn" id="marketingSignIn">Sign in to Wave →</button>' : ''}</div>` : ''}
+    ${readOnly ? '<p class="marketing-note">Only workspace owners and managers can create plans or log results.</p>' : ''}
+    <div class="marketing-layout">
+      ${plan ? `<article class="module-card marketing-card" aria-labelledby="marketingPlanTitle">
+        <div class="marketing-plan-head"><p class="eyebrow">YOUR LATEST PLAN · ${escapeHtml(plan.brief.channel)}</p><span class="safe-chip">${plan.source === 'ai' ? 'AI recommendation' : 'Starter plan'}</span></div>
+        <h3 id="marketingPlanTitle" tabindex="-1">${escapeHtml(plan.title)}</h3>
+        <p>${escapeHtml(plan.why || '')}</p>
+        <div class="marketing-step"><h4>What to do</h4><p>${escapeHtml(plan.action || '')}</p></div>
+        <div class="marketing-step"><label for="marketingDraft"><strong>Draft to review</strong></label>
+          <textarea id="marketingDraft" rows="5" maxlength="1200" ${readOnly ? 'readonly' : ''}>${escapeHtml(plan.draft)}</textarea>
+          <div class="marketing-actions"><button type="button" class="secondary-btn" id="copyMarketingDraft">Copy draft</button><small>Edits here are for copying. Wave does not send or publish the draft.</small></div>
+        </div>
+        <div class="marketing-step"><h4>What to measure</h4><p>${escapeHtml(plan.measure || '')}</p>
+        ${plan.result && validMarketingCount(plan.result.count) ? `<p role="status"><strong>${plan.result.count} ${plan.brief.goal} logged</strong> · self-reported${plan.result.note ? `<br>${escapeHtml(plan.result.note)}` : ''}</p>`
+          : plan.skipped ? '<p>Skipped · no result logged</p>'
+          : readOnly ? '<p>No result logged yet.</p>'
+          : `<form id="marketingResultForm" class="marketing-form">
+            <label>Observed ${plan.brief.goal}<input type="number" name="count" min="0" max="10000" step="1" required inputmode="numeric" placeholder="0 if none"></label>
+            <label>What happened? (optional)<input name="note" maxlength="240" placeholder="e.g. Most replies came on Tuesday"></label>
+            <div class="marketing-actions"><button type="submit" class="primary-btn">Log result</button><button type="button" class="text-btn" id="skipMarketingAction">Skip this action</button></div>
+          </form>`}
+        </div>
+      </article>` : ''}
+      <article class="module-card marketing-card" aria-labelledby="marketingBriefTitle">
+        <p class="eyebrow">${plan ? 'PLAN YOUR NEXT MOVE' : 'START HERE'}</p>
+        <h3 id="marketingBriefTitle">${plan ? 'What’s next for your business?' : 'What would help this week?'}</h3>
+        ${locked ? '<p>Log what happened with your latest plan, or skip it, to get another action.</p>' : ''}
+        <form id="marketingBriefForm" class="marketing-form">
+          <fieldset ${readOnly || pending || locked ? 'disabled' : ''}>
+            <label>Your business<input name="business" required maxlength="180" value="${escapeHtml(brief.business || '')}" placeholder="e.g. A salon in Leeds that offers cuts and colour"></label>
+            <div class="marketing-fields"><label>Your goal<select name="goal">${options([['bookings', 'Get more bookings'], ['enquiries', 'Get more enquiries']], brief.goal)}</select></label>
+              <label>Where you can reach people<select name="channel">${options(marketingChannels.map((channel) => [channel, channel]), brief.channel)}</select></label></div>
+            <label>What’s happening this week? (optional)<textarea name="situation" rows="3" maxlength="400" placeholder="e.g. Five open appointments on Thursday. Most new clients find us through referrals.">${escapeHtml(brief.situation || '')}</textarea></label>
+            <small>${ai ? 'Wave shares your brief, saved brand context and relevant past result with its AI provider. ' : ''}Leave out customer names, contact details, and other private information.</small>
+            <button class="primary-btn" type="submit">${pending ? 'Finding your next move…' : 'Get my next action'}</button>
+          </fieldset>
+          <p id="marketingStatus" role="status">${pending ? 'Wave is preparing a recommendation.' : ''}</p>
+        </form>
+      </article>
+    </div>
+    ${history.length ? `<details class="module-card marketing-card marketing-history"><summary>Past actions (${history.length})</summary><ul>${history.map((item) => `<li><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.brief.business)} · ${escapeHtml(item.brief.channel)} · ${item.result && validMarketingCount(item.result.count) ? `${item.result.count} ${item.brief.goal} logged` : 'No result logged'}</small></li>`).join('')}</ul></details>` : ''}`;
+}
+
+function starterMarketingPlan(brief, previous) {
+  const email = brief.channel === 'Email';
+  const inPerson = brief.channel === 'In person';
+  const followUp = previous?.count > 0;
+  const use = email ? 'Email customers who’ve opted in' : inPerson ? 'Ask happy customers in person' : `Share a helpful update on ${brief.channel}`;
+  const target = brief.goal === 'bookings' ? 'book' : 'ask a question';
+  return {
+    title: followUp ? 'Repeat the action with one small change' : use,
+    why: previous ? `Your last result was ${previous.count} ${brief.goal} for ${previous.channel}. One result is not enough to prove a trend; use this week as a small test.` : `${brief.channel} is a channel you can already use. A clear offer and one next step give people a reason to respond.`,
+    action: `${use}. ${followUp ? 'Keep the same offer if it still applies, and test a clearer call to action.' : 'Pick one service or offer you can deliver this week.'} Replace the placeholders with your details and ${inPerson ? 'say the message below' : 'review the draft before sharing'}.`,
+    draft: `Looking for [service or product]? At [business name], we offer [one clear benefit]. To ${target}, ${inPerson ? 'ask me today' : 'use [your link or reply instructions]'}.`,
+    measure: `At the end of the week, count only ${brief.goal} you can connect to this message. If you aren’t sure, ask how they heard about you and note the uncertainty here.`
+  };
+}
+
+function attachMarketingEvents() {
+  $('#marketingSignIn')?.addEventListener('click', () => {
+    openInvitationAccount();
+    $('#cloudSignInForm input[name="email"]')?.focus();
+  });
+  $('#marketingBriefForm')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const workspace = state;
+    if (!can('work.manage') || marketingPending.has(workspace)) return;
+    const latest = workspace.marketingPlans[0];
+    if (latest && !latest.skipped && !latest.result) return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const field = (name, limit) => String(data.get(name) || '').trim().slice(0, limit);
+    const brief = { business: field('business', 180), goal: field('goal', 20), channel: field('channel', 20), situation: field('situation', 400) };
+    const showStatus = (message) => { const status = form.querySelector('#marketingStatus'); if (status) status.textContent = message; };
+    if (!brief.business || !['bookings', 'enquiries'].includes(brief.goal) || !marketingChannels.includes(brief.channel)) {
+      showStatus('Enter a business, a goal, and a channel.'); return;
+    }
+    const token = cloudStatus.authenticated ? window.WaveCloud?.accessToken?.() : '';
+    const previous = workspace.marketingPlans.find((item) => (token ? item.source === 'ai' : item.source === 'starter') && validMarketingCount(item.result?.count) && item.brief.goal === brief.goal && item.brief.business.toLowerCase() === brief.business.toLowerCase());
+    const previousResult = previous ? { count: previous.result.count, note: previous.result.note, action: previous.title, channel: previous.brief.channel } : null;
+    marketingPending.add(workspace);
+    form.querySelector('fieldset').disabled = true;
+    const button = form.querySelector('button[type="submit"]');
+    button.textContent = 'Finding your next move…';
+    showStatus('Wave is preparing a recommendation.');
+    const workspaceId = window.WaveCloud?.workspaceId?.();
+    const isCurrent = () => state === workspace && window.WaveCloud?.workspaceId?.() === workspaceId && (!token || cloudStatus.authenticated) && can('work.manage');
+    let saved = false;
+    try {
+      let plan = starterMarketingPlan(brief, previousResult);
+      if (token) {
+        const ownBrand = workspace.onboarding.completed || workspace.brandProfile?.name !== defaults.brandProfile.name;
+        const response = await fetch('/api/generate', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ task: 'marketing_plan', brand: ownBrand ? workspace.brandProfile : {}, brief, previousResult }),
+          signal: AbortSignal.timeout(35000)
+        });
+        const payload = await response.json();
+        if (!response.ok || !['title', 'why', 'action', 'draft', 'measure'].every((key) => typeof payload.plan?.[key] === 'string' && payload.plan[key].trim())) {
+          throw new Error(response.status === 401 ? 'Your session expired. Sign in again to get an AI recommendation.' : response.status === 429 ? 'Too many requests. Try again in one minute.' : 'Wave could not generate a recommendation. Your previous plan is safe. Try again shortly.');
+        }
+        plan = Object.fromEntries(['title', 'why', 'action', 'draft', 'measure'].map((key) => [key, payload.plan[key]]));
+      }
+      if (!isCurrent()) return;
+      workspace.marketingPlans = [{ ...plan, brief, source: token ? 'ai' : 'starter' }, ...workspace.marketingPlans].slice(0, 20);
+      persist();
+      saved = true;
+    } catch (error) {
+      if (isCurrent()) {
+        showStatus(error instanceof SyntaxError || error instanceof TypeError || error.name === 'TimeoutError' ? 'Wave could not reach AI. Try again shortly.' : error.message);
+        if (!form.isConnected && currentPage === 'Marketing Aide') {
+          navigate('Marketing Aide');
+          toast('Could not generate a recommendation. Try again shortly.');
+        }
+      }
+    } finally {
+      marketingPending.delete(workspace);
+      if (saved && currentPage === 'Marketing Aide') {
+        navigate('Marketing Aide');
+        $('#marketingPlanTitle')?.focus();
+      } else if (form.isConnected) {
+        form.querySelector('fieldset').disabled = !can('work.manage');
+        button.textContent = 'Get my next action';
+      }
+      else if (isCurrent() && currentPage === 'Marketing Aide') navigate('Marketing Aide');
+    }
+  });
+  $('#marketingResultForm')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const plan = state.marketingPlans[0];
+    if (!can('work.manage') || !plan || plan.result || plan.skipped) return;
+    const data = new FormData(event.currentTarget);
+    const raw = String(data.get('count') ?? '').trim();
+    if (!raw || !validMarketingCount(Number(raw))) { toast('Enter a whole number from 0 to 10,000.'); return; }
+    plan.result = { count: Number(raw), note: String(data.get('note') || '').trim().slice(0, 240) };
+    persist(); navigate('Marketing Aide'); $('#marketingBriefTitle')?.scrollIntoView({ block: 'nearest' });
+    toast('Result saved for your next recommendation.');
+  });
+  $('#skipMarketingAction')?.addEventListener('click', () => {
+    const plan = state.marketingPlans[0];
+    if (!can('work.manage') || !plan || plan.result || plan.skipped) return;
+    plan.skipped = true;
+    persist(); navigate('Marketing Aide');
+    toast('Action skipped. No result was recorded.');
+  });
+  $('#copyMarketingDraft')?.addEventListener('click', async () => {
+    const draft = $('#marketingDraft');
+    try { await navigator.clipboard.writeText(draft.value); toast('Draft copied.'); }
+    catch { draft.focus(); draft.select(); toast('Draft selected. Copy it with your keyboard or touch menu.'); }
+  });
+}
+
 const views = {
+  'Marketing Aide': marketingView,
   Automations() {
     const visible = currentAutomationFilter === 'All' ? state.automations : state.automations.filter((rule) => rule.status === currentAutomationFilter); const active = state.automations.filter((rule) => rule.status === 'Active');
     return `${pageHeader('Automation Rules', 'Turn repeatable operating patterns into governed Wave workflows.', '<button class="primary-btn" id="createAutomation">＋ New rule</button>')}
@@ -945,6 +1121,7 @@ function saveCustomerHealth(event) {
 }
 
 function attachModuleEvents(page) {
+  if (page === 'Marketing Aide') attachMarketingEvents();
   $('#demoInvoiceReviewer')?.addEventListener('change', (event) => {
     demoInvoiceReviewer = event.target.value;
     navigate('Finance');
@@ -1607,6 +1784,7 @@ function pendingInvitation() {
 function applyCloudWorkspace(workspace) {
   state = hydrateWorkspace(workspace);
   cloudWorkspaceLoaded = true;
+  loadedSharedWorkspaceId = window.WaveCloud?.workspaceId() || null;
   renderWorkspaceButton();
   renderNotifications();
 }
@@ -1614,6 +1792,7 @@ function applyCloudWorkspace(workspace) {
 window.addEventListener('wave-cloud-signout', () => {
   cloudStatus = window.WaveCloud.status();
   cloudWorkspaceLoaded = false;
+  loadedSharedWorkspaceId = null;
   state = hydrateWorkspace(readStoredState());
   renderWorkspaceButton();
   renderNotifications();

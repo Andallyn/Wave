@@ -119,4 +119,6 @@ Settings → Reliability provides local health checks, a 20-event browser diagno
 
 ## Authenticated AI generation
 
+**Marketing Aide** is a starting point for owners who do their own marketing. Choose bookings or enquiries and a channel you can already use. Wave recommends one no-cost action, drafts copy for review, and gives you a result to log. The next recommendation can consider the latest result for the same business and goal. It does not predict sales or publish anything.
+
 Content Studio can use the server-side `/api/generate` gateway after Supabase authentication and Vercel environment configuration. The browser never receives the OpenAI key. Unauthenticated or unavailable AI requests fall back to the visibly labelled demo generator, and every generated item remains a draft requiring human review. See [docs/AI_SETUP.md](docs/AI_SETUP.md).
