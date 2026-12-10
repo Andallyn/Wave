@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const paths = ['README.md', 'index.html', 'plan.md', 'styles.css', 'app.js', 'cloud.js', 'supabase/enable-reminder-cron.sql', 'supabase/schema.sql', 'vercel.json', 'package.json'];
+const paths = ['README.md', 'index.html', 'plan.md', 'styles.css', 'app.js', 'cloud.js', 'api/generate.js', 'supabase/enable-reminder-cron.sql', 'supabase/schema.sql', 'vercel.json', 'package.json'];
 const files = new Map(await Promise.all(paths.map(async (path) => [
   path,
   await readFile(new URL(`../${path}`, import.meta.url), 'utf8')
@@ -31,7 +31,7 @@ test('provides a visible boot failure recovery path', () => {
 });
 
 test('binds every main navigation destination', () => {
-  const pages = ['Command Center', 'Tasks', 'Content Studio', 'Community', 'Partnerships', 'Events', 'Customers', 'Finance', 'Analytics', 'Settings'];
+  const pages = ['Command Center', 'Marketing Aide', 'Tasks', 'Content Studio', 'Community', 'Partnerships', 'Events', 'Customers', 'Finance', 'Analytics', 'Settings'];
   pages.forEach((page) => assert.match(html, new RegExp(`data-page="${page}"`)));
   assert.match(app, /\.nav-item\[data-page\]/);
   assert.match(app, /navigate\(button\.dataset\.page\)/);

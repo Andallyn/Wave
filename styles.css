@@ -194,6 +194,33 @@ textarea:focus{border-color:#39ae7d;box-shadow:0 0 0 3px #e1f6ed}
 #customerHealthGuide{color:#53645a;font-size:12px}
 #customerHealthPreview{color:var(--green-dark);font-weight:700}
 #customerHealthPreview:empty{display:none}
+.marketing-home{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;background:#e7f6ee;border:1px solid #cbe8d8;padding:clamp(16px,3vw,25px);border-radius:18px;margin:0 0 22px}
+.marketing-home h2,.marketing-card h3{font-family:Manrope,system-ui,sans-serif;line-height:1.25;margin:4px 0 8px}
+.marketing-home p,.marketing-card p{margin:0;line-height:1.55}
+.marketing-note{margin:0 0 14px;padding:12px 15px;border-radius:10px;background:#eff5ff;color:#2b475b}
+.marketing-layout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px}
+.marketing-layout:has(>article:only-child){grid-template-columns:minmax(0,650px)}
+.marketing-card{min-width:0;padding:clamp(16px,3vw,24px);overflow-wrap:anywhere}
+.marketing-plan-head,.marketing-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.marketing-step{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+.marketing-step h4{margin:0 0 5px}
+.marketing-step textarea{display:block;margin:7px 0 8px}
+.marketing-step p{white-space:pre-line}
+.marketing-form,.marketing-form fieldset,.marketing-fields{display:grid;gap:12px;min-width:0}
+.marketing-form{margin-top:14px}
+.marketing-form fieldset{padding:0;margin:0;border:0}
+.marketing-form label{display:grid;gap:5px;font-weight:700}
+.marketing-form input,.marketing-form select,.marketing-form textarea,.marketing-step textarea{width:100%;min-width:0;font-size:16px}
+.marketing-form button,.marketing-actions button,.marketing-home button{min-height:44px;justify-self:start}
+.marketing-form small,.marketing-actions small,.marketing-history li small{color:#4e6257}
+.marketing-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+.marketing-history{margin-top:16px}
+.marketing-history summary{font-weight:700;cursor:pointer}
+.marketing-history li small{display:block}
+.marketing-history li+li{margin-top:10px}
+#marketingStatus:empty{display:none}
+@media(max-width:1050px){.marketing-layout{grid-template-columns:minmax(0,650px)}}
+@media(max-width:490px){.marketing-fields{grid-template-columns:1fr}.marketing-home button{width:100%;justify-content:center}}
 @media(max-width:460px){#customerHealthDialog form{padding:16px}}
 @media(max-width:500px){
   .example-banner{align-items:flex-start;flex-direction:column}

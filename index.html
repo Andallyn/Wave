@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=16">
+  <link rel="stylesheet" href="styles.css?v=17">
 </head>
 <body>
   <div class="app-shell">
@@ -18,6 +18,7 @@
       <nav class="nav" aria-label="Main navigation">
         <p class="nav-label">Workspace</p>
         <button class="nav-item active" data-page="Command Center"><span>⌂</span>Command Center</button>
+        <button class="nav-item" data-page="Marketing Aide"><span aria-hidden="true">✦</span>Marketing Aide</button>
         <button class="nav-item" data-page="Briefing"><span>☼</span>Daily Briefing</button>
         <button class="nav-item" data-page="Calendar"><span>□</span>Calendar</button>
         <button class="nav-item" data-page="Tasks"><span>✓</span>Tasks <em id="taskBadge">6</em></button>
@@ -58,6 +59,10 @@
         <section class="example-banner" aria-label="Example data">
           <div><strong>Example dashboard</strong><p>Explore Wave with sample campaigns, tasks, and activity.</p></div>
           <button type="button" class="secondary-btn" id="setupFromHome">Set up Wave</button>
+        </section>
+        <section class="marketing-home" aria-label="Marketing aide">
+          <div><p class="eyebrow">MARKETING AIDE</p><h2>What should you do to get more customers?</h2><p>Tell Wave your goal and get one practical action for this week.</p></div>
+          <button type="button" class="primary-btn" data-page-link="Marketing Aide">Find my next action <span aria-hidden="true">→</span></button>
         </section>
         <section class="welcome-row">
           <div><h2>Good morning, Alex <span>👋</span></h2><p>Here’s what your team and agents are moving forward today.</p></div>
@@ -191,6 +196,6 @@
   </script>
   <script src="config.js?v=2"></script>
   <script src="cloud.js?v=5"></script>
-  <script src="app.js?v=19" onerror="window.WAVE_BOOT_ERROR='Wave could not download app.js. Check the deployment files and network connection.'"></script>
+  <script src="app.js?v=20" onerror="window.WAVE_BOOT_ERROR='Wave could not download app.js. Check the deployment files and network connection.'"></script>
 </body>
 </html>
